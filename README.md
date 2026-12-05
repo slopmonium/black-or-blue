@@ -21,16 +21,39 @@ very dark navy under warm indoor lighting.
 Swipe left/right on the viewfinder (or tap the labels) to switch between the three
 white-balance modes. The sliders button (bottom-left) opens **Calibrate**.
 
-### Hosting
+### Install it as an app
 
-There is no build step: it's static files with relative paths, so any static HTTPS host works.
+It's a Progressive Web App: install it once and it opens straight into the camera, full-screen,
+and works offline.
 
-- **GitHub Pages:** in the repo's *Settings → Pages*, deploy from the branch and folder `/ (root)`.
-  The app is then at `https://<owner>.github.io/black-or-blue/`.
-- **Local:** `npm start` serves on http://localhost:8080. Desktop browsers count `localhost` as secure.
-  A phone on your LAN needs HTTPS, for example through a tunnelling service.
+- **Android (Chrome, Edge, Samsung Internet):** tap **Install app** on the start screen, or
+  *Calibrate → App → Install*. You can also use the browser menu → *Install app*.
+- **iPhone / iPad (Safari):** tap **Install app** for the steps: Share → *Add to Home Screen* → Add.
+- **Desktop Chrome / Edge:** use the install icon in the address bar.
 
-It's an installable PWA ("Add to Home Screen") and works offline after the first visit.
+Once installed, *Calibrate → App* shows "Installed ✓" and the version, which is the deployed
+commit. On iPhone, a home-screen app keeps its own storage separate from Safari. Use
+*Calibrate → Backup* to move a calibration across.
+
+### Hosting (GitHub Pages via GitHub Actions)
+
+`.github/workflows/pages.yml` publishes the site on every push to `main`. Until this branch
+has been merged, it also publishes from this branch. The workflow:
+
+1. runs `npm test` (unit tests and the spectral-simulation checks);
+2. copies only the site files (`index.html`, `sw.js`, `manifest.webmanifest`, `css/`, `js/`,
+   `icons/`, `screenshots/`) into `_site/`;
+3. stamps the commit id into `js/version.js` and the service worker's cache name, so installed
+   copies pick up the new version and drop the old offline cache;
+4. deploys with `actions/deploy-pages`.
+
+One-time repository setting: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+The site is then at `https://<owner>.github.io/black-or-blue/`. It can also be started by hand from
+the Actions tab (*Run workflow*).
+
+There is no build step, so any static HTTPS host works too. Locally, `npm start` serves on
+http://localhost:8080. Desktop browsers treat `localhost` as secure. A phone on your LAN needs
+HTTPS, for example through a tunnelling service.
 
 ## How it decides, and why
 
@@ -121,7 +144,9 @@ Files:
 - `js/app.js`: camera, frame loop, modes, capture/teach flow, calibration UI
 - `js/analysis.js`: pure colour maths (no DOM)
 - `js/storage.js`: persistence, export and import
-- `sw.js`, `manifest.webmanifest`: PWA
+- `sw.js`, `manifest.webmanifest`, `icons/`, `screenshots/`: PWA (offline cache, install metadata)
+- `js/version.js`: build id, stamped at deploy
+- `.github/workflows/pages.yml`: test and deploy to GitHub Pages
 - `test/`: unit tests, spectral simulation, end-to-end test
 
 ## Limitations

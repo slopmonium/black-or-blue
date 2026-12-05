@@ -1,18 +1,28 @@
 {
+  "id": "./",
   "name": "Black or Blue?",
-  "short_name": "Black/Blue",
-  "description": "Point your phone at clothing to tell black from blue, even under warm indoor light.",
+  "short_name": "Black or Blue",
+  "description": "Point your phone at clothing to tell black from blue, even under warm indoor light. Works offline; calibration stays on your phone.",
+  "lang": "en",
+  "dir": "ltr",
   "start_url": "./",
   "scope": "./",
-  "display": "fullscreen",
+  "display": "standalone",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "portrait",
   "background_color": "#000000",
   "theme_color": "#000000",
+  "categories": ["utilities", "lifestyle", "shopping"],
+  "prefer_related_applications": false,
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
-    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "screenshots": [
+    { "src": "screenshots/01-blue.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "Dark navy under warm light, read as blue with a white reference" },
+    { "src": "screenshots/02-black.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "A black garment read as neutral black" },
+    { "src": "screenshots/03-calibrate.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "Calibration: white reference and your own black/blue samples" }
   ]
 }

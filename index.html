@@ -24,6 +24,9 @@
     <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
     <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2.2-2.5 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.1" fill="currentColor"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 10.5H6.5A1.5 1.5 0 0 0 5 12v7.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5H16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-install" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v7.5M9 11.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plus-square" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </svg>
 
@@ -99,6 +102,7 @@
         <h1>Black or Blue?</h1>
         <p>Point your camera at a piece of clothing and the box in the middle will tell you whether it's black or blue — tuned for dim, warm indoor light.</p>
         <button id="startBtn" class="primary" type="button">Start camera</button>
+        <button class="secondary install-btn" data-install type="button" hidden><svg><use href="#i-install"/></svg>Install app</button>
         <p id="startError" class="error" hidden></p>
         <p class="fine">Nothing leaves your phone. Calibration is saved on this device only.</p>
       </div>
@@ -205,6 +209,18 @@
           <div id="capsText" class="row-detail pad"></div>
         </div>
 
+        <h3 class="group-title">App</h3>
+        <div class="group">
+          <div class="row">
+            <div class="row-main">
+              <div id="installTitle">Install on this phone</div>
+              <div id="installDetail" class="row-detail">Runs full-screen from your home screen and works offline.</div>
+            </div>
+            <button id="installRowBtn" class="secondary small grow-0" data-install type="button" hidden>Install</button>
+          </div>
+          <div id="versionText" class="row-detail pad"></div>
+        </div>
+
         <h3 class="group-title">Backup</h3>
         <div class="group">
           <div class="row buttons">
@@ -224,6 +240,7 @@
           <h2 id="helpTitle">Getting a good reading</h2>
           <button class="round-btn flat" data-close type="button" aria-label="Close"><svg><use href="#i-close"/></svg></button>
         </div>
+        <button class="secondary install-btn" data-install type="button" hidden><svg><use href="#i-install"/></svg>Install on your home screen</button>
         <ol>
           <li><b>Fill the box with plain fabric.</b> Avoid seams, logos, deep folds and shiny patches. Hold about a hand-span away.</li>
           <li><b>Turn on the torch</b> if your phone offers it. Warm indoor bulbs have very little blue in them, so navy loses exactly the light that makes it look blue. The phone's LED puts that blue back.</li>
@@ -239,6 +256,30 @@
         <h3>How it decides</h3>
         <p>The app averages the fabric in the box in linear light, throwing away glare and shadows, and measures how much stronger the blue channel is than red and green. That's a ratio, so the camera's auto-exposure brightening a black shirt doesn't fool it. The light's own tint is removed using the mode above, and the result is compared against a threshold — the default, or one learned from your samples. Confidence drops when the reading is noisy, patterned or jittery.</p>
         <p class="fine">Readings are a best guess from a phone camera, not a lab measurement.</p>
+        <div class="sheet-spacer"></div>
+      </div>
+    </section>
+
+    <!-- Manual install instructions (iPhone / browsers without an install prompt) -->
+    <section id="installSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="installHead" hidden>
+      <div class="sheet-body prose">
+        <div class="sheet-header">
+          <h2 id="installHead">Install Black or Blue</h2>
+          <button class="round-btn flat" data-close type="button" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+        </div>
+        <ol id="installIos" class="steps" hidden>
+          <li>Tap the <b>Share</b> button <svg class="inline-icon"><use href="#i-share"/></svg> in Safari's toolbar.</li>
+          <li>Scroll down and choose <b>Add to Home Screen</b> <svg class="inline-icon"><use href="#i-plus-square"/></svg>.</li>
+          <li>Tap <b>Add</b>, then open <b>Black or Blue</b> from your home screen.</li>
+        </ol>
+        <p id="installIosOther" class="fine" hidden>On iPhone this works from Safari. If you're in another app's browser, open this page in Safari first.</p>
+        <ol id="installOther" class="steps" hidden>
+          <li>Open your browser's menu (<b>⋮</b> or <b>⋯</b>).</li>
+          <li>Choose <b>Install app</b> or <b>Add to Home screen</b>.</li>
+          <li>Open <b>Black or Blue</b> from your home screen or app list.</li>
+        </ol>
+        <p>Installed, it opens straight into the camera, full-screen, and works offline. Your calibration is shared with the browser version on the same phone, except on iPhone, where a home-screen app keeps its own copy. Use <i>Calibrate → Backup</i> to move it across.</p>
+        <button class="primary" data-close type="button">Got it</button>
         <div class="sheet-spacer"></div>
       </div>
     </section>

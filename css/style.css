@@ -235,6 +235,16 @@ input[type="checkbox"][role="switch"]:checked::after { transform: translateX(20p
 #captureSheet .fine { margin: 8px 4px 14px; }
 #captureSheet .secondary { margin-bottom: 10px; }
 
+/* install */
+.install-btn { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
+.install-btn svg { width: 20px; height: 20px; }
+.prose .install-btn { margin: 4px 0 6px; }
+.secondary.grow-0 { flex: none; background: #3a3a3c; }
+.steps li { margin-bottom: 12px; }
+.inline-icon { width: 20px; height: 20px; vertical-align: -4px; color: var(--blue); }
+#installSheet .primary { margin-top: 8px; }
+#installSheet { z-index: 45; } /* can open from the start screen (z 40) */
+
 /* help */
 .prose { font-size: 15px; line-height: 1.5; color: var(--ink); }
 .prose ol { padding-left: 20px; }

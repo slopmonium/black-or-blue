@@ -1,5 +1,6 @@
 import * as A from './analysis.js';
 import * as Store from './storage.js';
+import { VERSION } from './version.js';
 
 // Default black/blue boundary on the `yb` blueness axis, per white-balance
 // mode. Chosen with test/simulate.mjs (spectral fabrics × indoor lights).
@@ -557,6 +558,7 @@ function whiteFromSnapshot() {
 function openSheet(id) {
   document.querySelectorAll('.sheet').forEach((s) => (s.hidden = s.id !== id));
   if (id === 'settingsSheet') renderSettings();
+  renderInstall();
   const body = $(id).querySelector('.sheet-body');
   body.scrollTop = 0;
 }
@@ -690,6 +692,61 @@ function drawStrip() {
   svg.innerHTML = s;
 }
 
+// ---------------------------------------------------------------- install (PWA)
+
+const install = { prompt: null };
+const isStandalone = () =>
+  ['standalone', 'fullscreen', 'minimal-ui'].some((m) => matchMedia(`(display-mode: ${m})`).matches) || navigator.standalone === true;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isIOSSafari = () => isIOS() && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|Instagram|FBAN|FBAV/.test(navigator.userAgent);
+
+/** Can we offer installation here, either via the browser's prompt or by explaining how? */
+function installMode() {
+  if (isStandalone()) return 'installed';
+  if (install.prompt) return 'prompt';
+  if (isIOS()) return 'ios';
+  return 'manual';
+}
+
+function renderInstall() {
+  const mode = installMode();
+  // Start screen + help: only show when there's something useful to do.
+  document.querySelectorAll('.install-btn[data-install]').forEach((b) => (b.hidden = !(mode === 'prompt' || mode === 'ios')));
+  const rowBtn = $('installRowBtn');
+  rowBtn.hidden = mode === 'installed';
+  rowBtn.textContent = mode === 'prompt' ? 'Install' : 'How?';
+  $('installTitle').textContent = mode === 'installed' ? 'Installed ✓' : 'Install on this phone';
+  $('installDetail').textContent = mode === 'installed'
+    ? 'Running as an app. It works offline and updates itself when you are online.'
+    : 'Runs full-screen from your home screen and works offline.';
+  $('versionText').textContent = `Version ${VERSION === '__BUILD__' ? 'dev' : VERSION}`;
+}
+
+async function doInstall() {
+  if (install.prompt) {
+    const p = install.prompt;
+    install.prompt = null;
+    try {
+      await p.prompt();
+      const choice = await p.userChoice;
+      if (choice?.outcome === 'accepted') toast('Installing…');
+    } catch {
+      openInstallHelp();
+    }
+    renderInstall();
+    return;
+  }
+  openInstallHelp();
+}
+
+function openInstallHelp() {
+  const ios = isIOS();
+  $('installIos').hidden = !ios;
+  $('installIosOther').hidden = !ios || isIOSSafari();
+  $('installOther').hidden = ios;
+  openSheet('installSheet');
+}
+
 // ---------------------------------------------------------------- start screen
 
 function showStart(msg) {
@@ -738,6 +795,7 @@ function setMode(m) {
 
 function bind() {
   $('startBtn').addEventListener('click', onStart);
+  document.querySelectorAll('[data-install]').forEach((b) => b.addEventListener('click', doInstall));
   ui.shutter.addEventListener('click', onShutter);
   $('bannerCancel').addEventListener('click', cancelPending);
   ui.torchBtn.addEventListener('click', () => setTorch(!cam.torch));
@@ -909,9 +967,23 @@ function bind() {
 
 // ---------------------------------------------------------------- boot
 
+// The browser decides when the app is installable; keep its prompt for our own button.
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  install.prompt = e;
+  renderInstall();
+});
+window.addEventListener('appinstalled', () => {
+  install.prompt = null;
+  renderInstall();
+  toast('Installed. Open Black or Blue from your home screen.', 4000);
+});
+matchMedia('(display-mode: standalone)').addEventListener?.('change', renderInstall);
+
 rebuildModel();
 bind();
 renderChrome();
+renderInstall();
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
