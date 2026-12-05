@@ -4,28 +4,31 @@ A phone web app that tells you whether the piece of clothing in the box on scree
 or **blue** (or **neither**, and roughly what colour it is instead), with particular care for the
 hard case of very dark navy under warm indoor lighting.
 
-![Screens: the answer with a tip under warm light, calibrating with white paper, a "Neither" answer in dark mode, and confirming a held answer](docs/screenshots.jpg)
+![Screens: black with a tip under warm light, calibrating with white paper, jeans read as blue, a "Neither" answer, and confirming a held answer](docs/screenshots.jpg)
 
 *(Screenshots use a synthetic camera feed from the end-to-end test.)*
 
 ## Using it
 
 1. Open the page on your phone over **HTTPS** (browsers only allow the camera on secure pages)
-   and tap **Start camera**.
-2. Fill the box with plain fabric. The answer is shown in plain words with a confidence bar:
-   **Black** / **Blue** when it's sure, **Probably …** when it's leaning, **Hard to tell** when
-   it's on the line. If it's clearly another colour, it says **Neither** and names the colour
+   and tap **Allow camera & start**.
+2. Fill the box with plain fabric. The answer appears right under the box in big letters:
+   **BLACK** or **BLUE**, with a question mark (**BLUE?**) when it's only leaning. The bar
+   shows where it sits between black and blue (the yellow mark is the dividing line), and the
+   line under it says what it sees and how sure it is (*very sure*, *sure*, *fairly sure*,
+   *close call*). If it's clearly another colour, it says **NEITHER** and names the colour
    family (red / burgundy, brown / tan, green, purple / violet, teal…).
 3. Follow the tip under the answer when there is one. Each tip has a button that fixes the
    problem where it can, such as *Turn on light* or *Calibrate*.
-4. Under warm bulbs, choose **White paper** under *Light correction*. The app walks you through
-   it: fill the box with printer paper under the same light, wait for "Looks good", tap
-   *Use this paper*.
-5. **Teach it:** tap *Hold this result* on clothes you know, then answer *Is this right?*
-   (*Yes*, or *No, it's black / blue*).
+4. Under warm bulbs, choose **White paper** at the bottom (or swipe sideways across the camera
+   to change mode). The app walks you through it: fill the box with printer paper under the
+   same light, wait for "Looks good", tap *Use this paper*.
+5. **Teach it:** tap **Hold** (the shutter button) on clothes you know, then answer
+   *Is this right?* (*Yes*, or *No, it's black / blue*).
 
-The light theme follows the phone's dark-mode setting. On wide screens and landscape phones the
-camera sits beside the answer. The sliders button (top-right) opens **Settings**.
+The camera fills the screen and everything else stays out of its way. The pill at the top shows
+the light correction in use and when you last calibrated. On landscape phones the answer sits
+beside the box. The sliders button (bottom-left) opens **Settings**.
 
 ### Install it as an app
 

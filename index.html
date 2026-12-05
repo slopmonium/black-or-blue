@@ -2,13 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0e0f12" media="(prefers-color-scheme: dark)">
-  <meta name="color-scheme" content="light dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Black or Blue">
   <meta name="description" content="Point your phone at a piece of clothing and find out whether it's black, blue or neither, even under warm indoor lighting.">
   <title>Black or Blue?</title>
@@ -39,101 +38,85 @@
   </svg>
 
   <main id="app" class="app" data-state="idle">
-    <header class="appbar">
-      <div class="brand">
-        <span class="mark" aria-hidden="true"><i></i><i></i></span>
-        <span class="brand-name">Black or Blue?</span>
-      </div>
-      <div class="appbar-actions">
-        <button id="helpBtn" class="icon-btn" type="button" aria-label="Help"><svg><use href="#i-help"/></svg></button>
-        <button id="calibBtn" class="icon-btn" type="button" aria-label="Settings and calibration"><svg><use href="#i-tune"/></svg></button>
-      </div>
+    <video id="video" class="viewfinder" playsinline muted autoplay></video>
+    <canvas id="freeze" class="viewfinder freeze" hidden></canvas>
+    <div id="flash" class="flash" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <button id="torchBtn" class="round-btn" type="button" aria-label="Phone light" aria-pressed="false" hidden>
+        <svg><use href="#i-bolt-off"/></svg>
+      </button>
+      <button id="statusChip" class="status-chip" type="button" aria-label="Light correction status. Opens settings.">
+        <span class="dot"></span><span id="statusText">Quick</span>
+      </button>
+      <button id="helpBtn" class="round-btn" type="button" aria-label="Help">
+        <svg><use href="#i-help"/></svg>
+      </button>
     </header>
 
-    <!-- Camera -->
-    <section class="scanner" aria-label="Camera">
-      <video id="video" class="viewfinder" playsinline muted autoplay></video>
-      <canvas id="freeze" class="viewfinder freeze" hidden></canvas>
-      <div id="flash" class="flash" aria-hidden="true"></div>
-      <div id="reticle" class="reticle" data-size="m" aria-hidden="true">
-        <i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>
-        <i class="crosshair"></i>
-        <svg class="progress" viewBox="0 0 100 100" preserveAspectRatio="none"><rect x="1.5" y="1.5" width="97" height="97" rx="8" pathLength="100"/></svg>
-      </div>
-      <div class="scanner-bar">
-        <button id="torchBtn" class="pill" type="button" aria-pressed="false" hidden>
-          <svg><use href="#i-bolt-off"/></svg><span id="torchLabel">Light off</span>
-        </button>
-        <span class="grow"></span>
-        <button id="flipBtn" class="pill icon" type="button" aria-label="Switch camera" hidden><svg><use href="#i-flip"/></svg></button>
-      </div>
-      <div id="scanCaption" class="scan-caption">Fill the box with the fabric</div>
-    </section>
+    <div id="reticle" class="reticle" data-size="m" aria-hidden="true">
+      <i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>
+      <i class="crosshair"></i>
+      <svg class="progress" viewBox="0 0 100 100" preserveAspectRatio="none"><rect x="1.5" y="1.5" width="97" height="97" rx="8" pathLength="100"/></svg>
+      <span id="scanCaption" class="scan-caption" hidden>Paused</span>
+    </div>
 
-    <!-- Answer + controls -->
-    <div class="panel">
-      <section id="readout" class="card result" aria-label="Result">
-        <div class="result-main">
+    <!-- The answer, right under the target -->
+    <section id="readout" class="readout" aria-label="Result">
+      <div class="answer">
+        <div class="verdict">
           <span id="swatch" class="swatch"></span>
-          <div class="result-text">
-            <div id="word" class="word">Starting…</div>
-            <div id="sub" class="sub">Starting camera…</div>
-          </div>
+          <span id="word" class="word">—</span>
         </div>
-        <div class="meters">
-          <div class="meter-row">
-            <span class="meter-label">Confidence</span>
-            <span class="meter" aria-hidden="true"><i id="confFill"></i></span>
-            <span id="confText" class="meter-value">—</span>
+        <div class="gauge" aria-hidden="true">
+          <span class="gauge-end">Black</span>
+          <div class="gauge-track">
+            <i class="gauge-tick"></i>
+            <i id="gaugeMarker" class="gauge-marker"></i>
           </div>
-          <div class="meter-row gauge-row">
-            <span class="meter-label">Black</span>
-            <div class="gauge-track" aria-hidden="true">
-              <i class="gauge-tick"></i>
-              <i id="gaugeMarker" class="gauge-marker"></i>
-            </div>
-            <span class="meter-value">Blue</span>
-          </div>
+          <span class="gauge-end">Blue</span>
         </div>
-        <div id="hint" class="tip" hidden>
-          <svg class="tip-icon"><use href="#i-tip"/></svg>
-          <span id="hintText" class="tip-text"></span>
-          <button id="hintAction" class="tip-action" type="button" hidden></button>
-        </div>
+        <div id="sub" class="sub">Starting camera…</div>
         <pre id="numbers" class="numbers" hidden></pre>
+      </div>
 
-        <!-- Shown instead of the result while calibrating with white paper -->
-        <div id="banner" class="wizard" hidden>
-          <div class="wizard-head"><svg><use href="#i-paper"/></svg><span id="bannerText">Calibrate with white paper</span></div>
-          <ol class="wizard-steps">
-            <li>Put plain white printer paper under the <b>same light</b> as the clothes.</li>
-            <li>Fill the box with the paper. Avoid shadows and shine.</li>
-            <li>Tap <b>Use this paper</b>.</li>
-          </ol>
-          <div id="whiteCheck" class="check-line" data-ok="false">Waiting for the camera…</div>
-        </div>
-      </section>
+      <!-- Shown instead of the answer while calibrating with white paper -->
+      <div id="banner" class="wizard" hidden>
+        <div class="wizard-title"><svg><use href="#i-paper"/></svg><span id="bannerText">Calibrate with white paper</span></div>
+        <div class="wizard-text">Fill the box with plain white paper, under the same light as the clothes.</div>
+        <div id="whiteCheck" class="check-line" data-ok="false">Waiting for the camera…</div>
+      </div>
+      <div id="hint" class="tip" hidden>
+        <svg class="tip-icon"><use href="#i-tip"/></svg>
+        <span id="hintText" class="tip-text"></span>
+        <button id="hintAction" class="tip-action" type="button" hidden></button>
+      </div>
+    </section>
+    <div id="srLive" class="sr-only" aria-live="polite"></div>
 
-      <section class="card accuracy" aria-labelledby="accTitle">
-        <div class="section-head">
-          <h2 id="accTitle">Light correction</h2>
-          <button id="statusChip" class="status" type="button"><span class="dot"></span><span id="statusText">Quick</span></button>
-        </div>
-        <nav class="modes seg" role="tablist" aria-label="Light correction">
+    <footer class="bottombar">
+      <!-- Live: choose the light correction, hold the answer -->
+      <div id="actLive">
+        <nav class="modes" role="tablist" aria-label="Light correction">
           <button role="tab" data-mode="camera" type="button">Quick</button>
           <button role="tab" data-mode="scene" type="button">Auto</button>
           <button role="tab" data-mode="white" type="button">White paper</button>
         </nav>
-        <p id="modeDesc" class="mode-desc"></p>
-      </section>
-    </div>
-    <div id="srLive" class="sr-only" aria-live="polite"></div>
-
-    <!-- Primary actions: what you can do right now -->
-    <footer class="actionbar">
-      <div id="actLive" class="act">
-        <button id="shutter" class="primary with-icon" type="button"><svg><use href="#i-pause"/></svg><span>Hold this result</span></button>
+        <div class="controls">
+          <button id="calibBtn" class="round-btn big" type="button" aria-label="Settings and calibration">
+            <svg><use href="#i-tune"/></svg>
+          </button>
+          <div class="shutter-wrap">
+            <button id="shutter" class="shutter" type="button" aria-label="Hold this result"><span><svg><use href="#i-pause"/></svg></span></button>
+            <span class="shutter-label" aria-hidden="true">Hold</span>
+          </div>
+          <button id="flipBtn" class="round-btn big" type="button" aria-label="Switch camera" hidden>
+            <svg><use href="#i-flip"/></svg>
+          </button>
+          <span id="flipSpacer" class="spacer"></span>
+        </div>
       </div>
+      <!-- Held: is the answer right? -->
       <div id="actHeld" class="act" hidden>
         <div class="act-q">Is this right?</div>
         <div class="act-row">
@@ -143,6 +126,7 @@
         </div>
         <button id="resumeBtn" class="text-btn with-icon" type="button"><svg><use href="#i-play"/></svg>Keep scanning</button>
       </div>
+      <!-- Calibrating -->
       <div id="actWhite" class="act" hidden>
         <button id="whiteGo" class="primary with-icon" type="button"><svg><use href="#i-check"/></svg><span>Use this paper</span></button>
         <button id="bannerCancel" class="text-btn" type="button">Cancel</button>
@@ -199,7 +183,7 @@
             <button id="samplesClear" class="secondary small danger" type="button">Remove all examples for this mode</button>
           </div>
         </div>
-        <p class="fine pad-x">To add one: aim at clothes you know, tap <b>Hold this result</b>, then answer “Is this right?”.</p>
+        <p class="fine pad-x">To add one: aim at clothes you know, tap <b>Hold</b>, then answer “Is this right?”.</p>
 
         <h3 class="group-title">Fine-tune</h3>
         <div class="group">
@@ -281,15 +265,15 @@
           <li><b>Fill the box with plain fabric.</b> Avoid seams, logos, deep folds and shiny patches. Hold the phone about a hand-span away.</li>
           <li><b>Jeans and flecked fabric:</b> hold the phone closer (10–15 cm) so the threads look sharp. The app reads the dyed threads and ignores the white ones.</li>
           <li><b>Turn on the phone's light</b> if you can. Warm indoor bulbs have very little blue in them, so navy loses the light that makes it look blue.</li>
-          <li><b>Calibrate with white paper</b> for the hardest cases. Choose <i>White paper</i>, fill the box with printer paper under the same light, and tap <i>Use this paper</i>. It's remembered until the lighting changes.</li>
-          <li><b>Tell it when it's wrong.</b> Tap <i>Hold this result</i>, then answer “Is this right?”. It learns where your black ends and your blue begins.</li>
+          <li><b>Calibrate with white paper</b> for the hardest cases. Choose <i>White paper</i> at the bottom (or swipe across the picture), fill the box with printer paper under the same light, and tap <i>Use this paper</i>. It's remembered until the lighting changes.</li>
+          <li><b>Tell it when it's wrong.</b> Tap <i>Hold</i>, then answer “Is this right?”. It learns where your black ends and your blue begins.</li>
         </ol>
         <h3>What the answers mean</h3>
         <dl>
-          <dt>Black / Blue</dt><dd>Confident enough to act on. The confidence bar shows how sure.</dd>
-          <dt>Probably black / blue</dt><dd>A lean, not a certainty. Try the light or white paper.</dd>
-          <dt>Hard to tell</dt><dd>Right on the line, or the picture is too noisy. Very dark navy under a warm bulb often ends up here.</dd>
-          <dt>Neither</dt><dd>Clearly another colour, such as brown, red, green, purple or teal. It says which. Under warm bulbs with <i>Quick</i> correction, black really does look brownish to the camera, so it only says Neither for colours well away from that.</dd>
+          <dt>BLACK / BLUE</dt><dd>Confident enough to act on. The line underneath says what it sees and how sure it is.</dd>
+          <dt>BLACK? / BLUE?</dt><dd>A lean, not a certainty (<em>fairly sure</em>), or a <em>close call</em>: right on the line, or the picture is too noisy. Very dark navy under a warm bulb often ends up here. Try the light or white paper.</dd>
+          <dt>The bar</dt><dd>Where it sits between black and blue. The yellow mark is the dividing line.</dd>
+          <dt>NEITHER</dt><dd>Clearly another colour, such as brown, red, green, purple or teal. It says which. Under warm bulbs with <i>Quick</i> correction, black really does look brownish to the camera, so it only says Neither for colours well away from that.</dd>
         </dl>
         <p>Grey and white read as a neutral “black”: the camera's auto-exposure hides how light a fabric is, so only its tint can be judged.</p>
         <h3>Light correction</h3>

@@ -79,11 +79,10 @@ const fakeCamera = () => {
 };
 
 const browser = await chromium.launch();
-// E2E_COLOR_SCHEME=dark checks the dark theme; E2E_VIEWPORT=1280x800 the wide layout.
+// E2E_VIEWPORT=1280x800 checks the wide layout, 375x667 a small phone.
 const [vw, vh] = (process.env.E2E_VIEWPORT || '390x844').split('x').map(Number);
 const ctx = await browser.newContext({
   viewport: { width: vw, height: vh }, deviceScaleFactor: OUT ? 2 : 1, isMobile: vw < 760, hasTouch: vw < 760,
-  colorScheme: process.env.E2E_COLOR_SCHEME === 'dark' ? 'dark' : 'light',
 });
 await ctx.addInitScript(fakeCamera);
 const page = await ctx.newPage();
@@ -114,12 +113,12 @@ await page.click('#startBtn');
 await page.waitForFunction(() => document.getElementById('start').hidden, null, { timeout: 5000 });
 check('no help sheet over the camera on first run', !(await visible('#helpSheet .sheet-body')));
 await page.click('#torchBtn');
-check('light button toggles on', (await page.getAttribute('#torchBtn', 'aria-pressed')) === 'true', await page.textContent('#torchLabel'));
+check('light button toggles on', (await page.getAttribute('#torchBtn', 'aria-pressed')) === 'true');
 await page.click('#torchBtn');
 
 await scene('black'); await settle();
 const camBlack = await read();
-expect('quick · black', camBlack, /^(Probably )?black$/i);
+expect('quick · black', camBlack, /^black\??$/i);
 check('warm-light tip offers a fix', /Turn on light/.test(camBlack.hint), camBlack.hint);
 await shot('1-quick-black');
 await scene('navy'); await settle();
@@ -207,9 +206,9 @@ await page.click('#helpSheet [data-close]');
 // Auto (estimates the warm cast from the wall around the box).
 await page.click('.modes [data-mode="scene"]');
 await scene('navy'); await settle();
-expect('auto · very dark navy', await read(), /^(Probably )?blue$/i);
+expect('auto · very dark navy', await read(), /^blue\??$/i);
 await scene('black'); await settle();
-expect('auto · black', await read(), /^(Probably )?black$/i);
+expect('auto · black', await read(), /^black\??$/i);
 
 // Persistence across reloads.
 await page.click('.modes [data-mode="white"]');

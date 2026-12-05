@@ -24,10 +24,10 @@ const reticle = $('reticle');
 const progressRect = reticle.querySelector('.progress rect');
 const ui = {
   word: $('word'), sub: $('sub'), hint: $('hint'), hintText: $('hintText'), hintAction: $('hintAction'),
-  swatch: $('swatch'), marker: $('gaugeMarker'), confFill: $('confFill'), confText: $('confText'),
+  swatch: $('swatch'), marker: $('gaugeMarker'),
   numbers: $('numbers'), banner: $('banner'), whiteCheck: $('whiteCheck'), srLive: $('srLive'),
-  statusChip: $('statusChip'), statusText: $('statusText'), modeDesc: $('modeDesc'), scanCaption: $('scanCaption'),
-  torchBtn: $('torchBtn'), torchLabel: $('torchLabel'), flipBtn: $('flipBtn'), shutter: $('shutter'), toast: $('toast'),
+  statusChip: $('statusChip'), statusText: $('statusText'), scanCaption: $('scanCaption'),
+  torchBtn: $('torchBtn'), flipBtn: $('flipBtn'), shutter: $('shutter'), toast: $('toast'),
   actLive: $('actLive'), actHeld: $('actHeld'), actWhite: $('actWhite'),
 };
 
@@ -170,7 +170,6 @@ async function setTorch(on) {
 function updateTorchUi() {
   ui.torchBtn.setAttribute('aria-pressed', String(cam.torch));
   ui.torchBtn.querySelector('use').setAttribute('href', cam.torch ? '#i-bolt' : '#i-bolt-off');
-  ui.torchLabel.textContent = cam.torch ? 'Light on' : 'Light off';
   $('torchToggle').checked = cam.torch;
 }
 
@@ -354,20 +353,22 @@ const NAME = { black: 'Black', blue: 'Blue', neither: 'Neither' };
 const sureLevel = (res) => (res.sure >= 0.8 ? 'high' : res.sure >= 0.6 ? 'mid' : 'low');
 const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
-/** The answer in plain words: "Blue", "Probably black", "Hard to tell". */
-function headline(res) {
+/** The big word: "Blue" when sure, "Blue?" when only leaning (shown in capitals). */
+const headline = (res) => NAME[res.label] + (sureLevel(res) === 'high' ? '' : '?');
+
+/** The same answer in a sentence, for screen readers: "Blue", "Probably blue", "Hard to tell, leaning blue". */
+function spoken(res) {
   const lvl = sureLevel(res);
   if (lvl === 'high') return NAME[res.label];
-  if (lvl === 'mid') return res.label === 'neither' ? 'Probably neither' : `Probably ${res.label}`;
-  return 'Hard to tell';
+  if (lvl === 'mid') return `Probably ${res.label}`;
+  return `Hard to tell, leaning ${res.label}`;
 }
 
-/** The line under the answer: what it looks like. */
+/** What it looks like: "navy / dark blue", "looks green". */
 function describe(res, boundary) {
-  if (res.label === 'neither') return `Looks ${A.hueName(res.rg, res.yb)}, not black or blue`;
-  const tint = cap(A.describeTint(res.rg, res.yb, boundary));
-  const lean = sureLevel(res) === 'low' ? `Leaning ${res.label} · ` : '';
-  return `${lean}${tint}${res.mixed ? ' · reading the dyed threads' : ''}`;
+  if (res.label === 'neither') return `looks ${A.hueName(res.rg, res.yb)}`;
+  const tint = A.describeTint(res.rg, res.yb, boundary);
+  return `${tint}${res.mixed ? ' · reading the dyed threads' : ''}`;
 }
 
 /** The colour chip: dark for black/blue (as they are), lighter for other colours so the hue shows. */
@@ -381,7 +382,7 @@ function gaugePos(yb) {
 
 function confidenceText(res) {
   const pct = Math.round(100 * res.sure);
-  return pct >= 97 ? 'Very sure' : pct >= 80 ? `Sure · ${pct}%` : pct >= 60 ? `Fairly · ${pct}%` : 'Not sure';
+  return pct >= 97 ? 'very sure' : pct >= 80 ? 'sure' : pct >= 60 ? 'fairly sure' : 'close call';
 }
 
 /** One tip at a time, most useful first, each with a button that fixes it where possible. */
@@ -425,21 +426,17 @@ function renderLive(res, now) {
     app.dataset.state = 'idle';
     delete app.dataset.verdict;
     delete app.dataset.sure;
-    ui.word.textContent = 'Point at the clothes';
+    ui.word.textContent = '—';
     ui.sub.textContent = 'Fill the box with plain fabric';
-    ui.confFill.style.width = '0%';
-    ui.confText.textContent = '—';
     return;
   }
   app.dataset.state = 'live';
   app.dataset.verdict = res.label;
   app.dataset.sure = sureLevel(res);
   ui.word.textContent = headline(res);
-  ui.sub.textContent = describe(res, model.t);
+  ui.sub.textContent = `${describe(res, model.t)} · ${confidenceText(res)}`;
   ui.swatch.style.background = rgbCss(chip(res));
   ui.marker.style.left = `${(gaugePos(res.yb) * 100).toFixed(1)}%`;
-  ui.confFill.style.width = `${Math.max(4, Math.min(100, (res.sure - 0.5) * 200)).toFixed(0)}%`;
-  ui.confText.textContent = confidenceText(res);
 
   if (state.settings.showNumbers) {
     const r = res;
@@ -453,7 +450,7 @@ function renderLive(res, now) {
   } else ui.numbers.hidden = true;
 
   // Screen readers: announce only once an answer has been stable for a moment.
-  const said = `${headline(res)}. ${describe(res, model.t)}.`;
+  const said = `${spoken(res)}. ${cap(describe(res, model.t))}. ${cap(confidenceText(res))}.`;
   const key = `${res.label}:${sureLevel(res)}`;
   if (key !== live.stableLabel) {
     live.stableLabel = key;
@@ -482,28 +479,19 @@ function renderChrome() {
   document.querySelectorAll('.modes button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
   reticle.dataset.size = state.settings.roiSize;
 
-  // Light-correction status + a one-line explanation of the chosen mode.
-  const n = state.samples.filter((x) => x.mode === m).length;
-  const examples = n ? ` · ${n} example${n === 1 ? '' : 's'}` : '';
+  // Light-correction status, top centre.
   const wr = state.whiteRef;
-  let text, cls;
+  let text = MODE_NAME[m];
+  let cls = 'good';
   if (m === 'white') {
-    text = wr ? `Calibrated ${ago(wr.t)}` : 'Not calibrated';
+    text = wr ? `White paper · ${ago(wr.t)}` : 'White paper · not set';
     cls = wr ? 'good' : 'warn';
-    ui.modeDesc.innerHTML = wr
-      ? `Most accurate indoors. Recalibrate when the lighting changes. <button type="button" data-act="white">Recalibrate</button>`
-      : `Most accurate indoors. You'll need a sheet of plain white paper. <button type="button" data-act="white">Calibrate now</button>`;
-  } else if (m === 'scene') {
-    text = 'On';
-    cls = 'good';
-    ui.modeDesc.textContent = 'Removes the colour of the room light, judged from the walls and things around the clothes.';
-  } else {
-    text = cam.torch ? 'Light on' : "Phone's colours";
+  } else if (m === 'camera') {
+    text = cam.torch ? 'Quick · light on' : 'Quick';
     cls = '';
-    ui.modeDesc.textContent = "Uses the phone's own colours. Good in daylight or with the phone's light on.";
   }
-  ui.statusText.textContent = text + examples;
-  ui.statusChip.className = `status ${cls}`;
+  ui.statusText.textContent = text;
+  ui.statusChip.className = `status-chip ${cls}`;
 
   // What the bottom bar offers: hold the answer, give feedback on it, or finish calibrating.
   const pending = live.pending === 'white';
@@ -513,7 +501,8 @@ function renderChrome() {
   ui.actWhite.hidden = !pending;
   ui.actHeld.hidden = pending || !live.frozen;
   ui.actLive.hidden = pending || live.frozen;
-  ui.scanCaption.textContent = pending ? 'Fill the box with white paper' : live.frozen ? 'Paused' : 'Fill the box with the fabric';
+  ui.scanCaption.hidden = !pending && !live.frozen;
+  ui.scanCaption.textContent = pending ? 'White paper here' : 'Paused';
   if (live.frozen && snapshot) renderHeld();
 }
 
@@ -543,7 +532,7 @@ function beginWhite() {
 
 /** Switch to White paper and walk through calibrating. */
 function startWhite() {
-  if (state.settings.mode !== 'white') setMode('white');
+  if (state.settings.mode !== 'white') setMode('white', { announce: false });
   beginWhite();
 }
 
@@ -891,7 +880,13 @@ async function onStart() {
 
 // ---------------------------------------------------------------- events
 
-function setMode(m) {
+const MODE_HELP = {
+  camera: () => "Quick: uses the phone's own colours. Best in daylight or with the light on.",
+  scene: () => 'Auto: removes the colour of the room light, judged from things around the clothes.',
+  white: () => `White paper: using your calibration from ${ago(state.whiteRef.t)}.`,
+};
+
+function setMode(m, { announce = true } = {}) {
   if (!MODES.includes(m)) return;
   if (live.frozen) resume();
   state.settings.mode = m;
@@ -899,6 +894,7 @@ function setMode(m) {
   live.collect = null;
   setProgress(0);
   if (m === 'white' && !state.whiteRef) live.pending = 'white';
+  if (announce && !live.pending) toast(MODE_HELP[m](), 3200);
   persist();
   rebuildModel();
   renderChrome();
@@ -931,7 +927,24 @@ function bind() {
   });
 
   document.querySelectorAll('.modes button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
-  ui.modeDesc.addEventListener('click', (e) => { if (e.target.closest('[data-act="white"]')) startWhite(); });
+
+  // Swipe left/right across the picture to change the light correction, like a camera's modes.
+  let sx = null, sy = 0;
+  app.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.sheet, button, input, select, .readout')) return;
+    sx = e.clientX;
+    sy = e.clientY;
+  });
+  app.addEventListener('pointerup', (e) => {
+    if (sx == null) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    sx = null;
+    if (live.frozen || live.pending) return;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) {
+      const i = MODES.indexOf(state.settings.mode) + (dx < 0 ? 1 : -1);
+      if (i >= 0 && i < MODES.length) setMode(MODES[i]);
+    }
+  });
   ui.hintAction.addEventListener('click', () => hintAction?.run());
 
   // Held answer: feedback
