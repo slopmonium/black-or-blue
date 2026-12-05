@@ -1,10 +1,10 @@
 # Black or Blue?
 
-A phone web app, styled like a camera app, that tells you whether the piece of clothing in the
-middle of the viewfinder is **black** or **blue** (or **neither**, and roughly what colour it is
-instead), with particular care for the hard case of very dark navy under warm indoor lighting.
+A phone web app that tells you whether the piece of clothing in the box on screen is **black**
+or **blue** (or **neither**, and roughly what colour it is instead), with particular care for the
+hard case of very dark navy under warm indoor lighting.
 
-![Screens: a close call under warm light in Camera WB mode, the same navy with a white reference, the capture/teach sheet, and the calibration panel](docs/screenshots.jpg)
+![Screens: the answer with a tip under warm light, calibrating with white paper, a "Neither" answer in dark mode, and confirming a held answer](docs/screenshots.jpg)
 
 *(Screenshots use a synthetic camera feed from the end-to-end test.)*
 
@@ -12,16 +12,20 @@ instead), with particular care for the hard case of very dark navy under warm in
 
 1. Open the page on your phone over **HTTPS** (browsers only allow the camera on secure pages)
    and tap **Start camera**.
-2. Fill the box with plain fabric. The verdict, a black↔blue gauge and a confidence level update live.
-   If it's clearly another colour, it says **NEITHER** and names the colour family
-   (red / burgundy, brown / tan, green, purple / violet, teal…).
-3. If the verdict is a close call or you're under warm bulbs:
-   - **Torch ⚡** (top-left, where supported) — the most effective single fix.
-   - **White Ref** mode — fill the box with white paper under the same light and tap the shutter.
-4. **Teach it:** tap the shutter on clothes you already know, then choose *It's black* / *It's blue*.
+2. Fill the box with plain fabric. The answer is shown in plain words with a confidence bar:
+   **Black** / **Blue** when it's sure, **Probably …** when it's leaning, **Hard to tell** when
+   it's on the line. If it's clearly another colour, it says **Neither** and names the colour
+   family (red / burgundy, brown / tan, green, purple / violet, teal…).
+3. Follow the tip under the answer when there is one. Each tip has a button that fixes the
+   problem where it can, such as *Turn on light* or *Calibrate*.
+4. Under warm bulbs, choose **White paper** under *Light correction*. The app walks you through
+   it: fill the box with printer paper under the same light, wait for "Looks good", tap
+   *Use this paper*.
+5. **Teach it:** tap *Hold this result* on clothes you know, then answer *Is this right?*
+   (*Yes*, or *No, it's black / blue*).
 
-Swipe left/right on the viewfinder (or tap the labels) to switch between the three
-white-balance modes. The sliders button (bottom-left) opens **Calibrate**.
+The light theme follows the phone's dark-mode setting. On wide screens and landscape phones the
+camera sits beside the answer. The sliders button (top-right) opens **Settings**.
 
 ### Install it as an app
 
@@ -29,13 +33,13 @@ It's a Progressive Web App: install it once and it opens straight into the camer
 and works offline.
 
 - **Android (Chrome, Edge, Samsung Internet):** tap **Install app** on the start screen, or
-  *Calibrate → App → Install*. You can also use the browser menu → *Install app*.
+  *Settings → App → Install*. You can also use the browser menu → *Install app*.
 - **iPhone / iPad (Safari):** tap **Install app** for the steps: Share → *Add to Home Screen* → Add.
 - **Desktop Chrome / Edge:** use the install icon in the address bar.
 
-Once installed, *Calibrate → App* shows "Installed ✓" and the version, which is the deployed
+Once installed, *Settings → App* shows "Installed ✓" and the version, which is the deployed
 commit. On iPhone, a home-screen app keeps its own storage separate from Safari. Use
-*Calibrate → Backup* to move a calibration across.
+*Settings → Backup* to move a calibration across.
 
 ### Hosting (GitHub Pages via GitHub Actions)
 
@@ -75,21 +79,21 @@ The pipeline (`js/analysis.js`) handles each of these:
 | Mixed threads | Compare the darker and brighter halves: much brighter *and* a different tint → "ignoring light threads" | Explains what it did. The comparison cancels the light's own tint, so it works before white balance. |
 | Tint, not brightness | `blueness = ln B − ½(ln R + ln G)` (plus a red↔green axis) | A ratio, so it doesn't care what auto-exposure did. 0 = neutral; positive = bluer than neutral. |
 | Remove the light | Subtract the light's own blueness, by mode (below) | White balance in log space is subtraction. |
-| Black or blue at all? | Distance from the black-or-blue region (neutral, plus hues within 22° of blue on the purple side and 34° on the teal side), in units of how uncertain the light correction is | Lets it say **NEITHER**. The uncertainty is lopsided: a leftover warm cast is likely (under a bulb a black shirt really does look brown to the camera), a red or green one isn't. So in Camera WB mode brown needs to be far from neutral, while red, green and clear purple are called at once. |
+| Black or blue at all? | Distance from the black-or-blue region (neutral, plus hues within 22° of blue on the purple side and 34° on the teal side), in units of how uncertain the light correction is | Lets it say **NEITHER**. The uncertainty is lopsided: a leftover warm cast is likely (under a bulb a black shirt really does look brown to the camera), a red or green one isn't. So with Quick correction brown needs to be far from neutral, while red, green and clear purple are called at once. |
 | Decide | Logistic around a boundary, widened by measurement uncertainty | Patterned, shaky or noisy readings report "close call" instead of confidently flipping. |
 | Learn | Your labelled samples move the boundary, and count as black-or-blue for the NEITHER check | The black/navy line is partly a matter of taste and dye. |
 
-### White-balance modes
+### Light correction (white-balance modes)
 
-| Mode | Light estimate | Good for |
+| In the app | Light estimate | Good for |
 |---|---|---|
-| **Camera WB** | None beyond the phone's own | Daylight, or with the torch on |
-| **Scene** | "Shades of Grey" (p = 6) over everything *around* the box, ignoring clipped, dark and strongly coloured pixels; applied at 70 % strength | When walls, sheets or paper are visible around the garment |
-| **White Ref** | A white/grey paper reading you capture, stored on the device | Anything, especially warm or mixed lighting. Most reliable. |
+| **Quick** (camera WB) | None beyond the phone's own | Daylight, or with the phone's light (torch) on |
+| **Auto** (scene) | "Shades of Grey" (p = 6) over everything *around* the box, ignoring clipped, dark and strongly coloured pixels; applied at 70 % strength | When walls, sheets or paper are visible around the garment |
+| **White paper** (white reference) | A white/grey paper reading you capture, stored on the device | Anything, especially warm or mixed lighting. Most reliable. |
 
 When you set a white reference on a browser that supports it (Chrome on Android), the app also
 **locks the camera's white balance**, so the phone can't re-tint between the paper and the garment.
-The reference remembers whether the torch was on and warns you if that no longer matches.
+The reference remembers whether the phone's light was on and offers to recalibrate if that no longer matches.
 
 ### Choosing the defaults: spectral simulation
 
@@ -110,8 +114,8 @@ runs the results through the same code the app uses. Findings:
   the phone close to jeans.
 - **Camera WB + torch:** also clean at +0.20.
 - **Camera WB under warm light:** blacks read as low as −1.0, and very dark navy can read
-  negative. This is why the app warns about warm light in Camera WB mode and points you to the
-  torch or White Ref.
+  negative. This is why, with Quick correction under warm light, the app shows a tip with a
+  *Turn on light* (or *Calibrate*) button.
 - The deliberately **borderline blue-black** lands near the boundary in every mode. That case is
   subjective, and teaching the app your own samples is how you settle it.
 - **NEITHER:** no black or blue fabric (including denim, heathers and a violet-leaning blue)
@@ -124,16 +128,17 @@ runs the results through the same code the app uses. Findings:
 
 ## Calibration (persistent)
 
-Everything lives in `localStorage` on the device. In the **Calibrate** panel you can:
+Everything lives in `localStorage` on the device. In **Settings** you can:
 
-- **White reference:** set it from the camera, see when it was taken and what tint the light had, or clear it.
-- **Samples:** shown on a black↔blue strip together with the boundary and a live marker. Each
-  white-balance mode has its own samples, because each mode's numbers differ. With both classes,
+- **White paper calibration:** recalibrate, see when it was done and what tint the light had, or remove it.
+- **Your examples** (labelled samples from *Is this right?*): shown on a black↔blue strip together
+  with the dividing line and a live marker. Each light-correction mode has its own examples,
+  because each mode's numbers differ. With both classes,
   the boundary sits where each class is equally many of its own standard deviations away. With
   only blacks it sits just above them, and with only blues just below them. Delete outliers individually.
-- **Lean:** a manual nudge toward "more black" or "more blue" on top of everything else.
-- **Target size, smoothing, Scene strength, show numbers** (a live debug readout).
-- **Torch, white-balance lock, lens choice** (shown only when the browser supports them).
+- **When unsure, lean towards:** a manual nudge toward black or blue on top of everything else.
+- **Box size, how quickly the answer updates, Auto strength, show measurements** (a live debug readout).
+- **Phone light, colour-balance lock, lens choice** (shown only when the browser supports them).
 - **Export / Import** calibration as JSON, e.g. to move it to another phone. **Reset all.**
 
 ## Browser support
@@ -144,7 +149,7 @@ Everything lives in `localStorage` on the device. In the **Calibrate** panel you
 | Safari on iOS / iPadOS | ✓ | varies by version | ✗ |
 | Desktop browsers | ✓ (webcam) | ✗ | varies |
 
-On iPhone, use **White Ref** mode in good light. Features the browser doesn't support are simply hidden.
+On iPhone, use **White paper** correction in good light. Features the browser doesn't support are simply hidden.
 
 ## Development
 

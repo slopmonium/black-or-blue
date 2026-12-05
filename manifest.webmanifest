@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "portrait",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#f3f4f6",
+  "theme_color": "#f3f4f6",
   "categories": ["utilities", "lifestyle", "shopping"],
   "prefer_related_applications": false,
   "icons": [
@@ -21,8 +21,8 @@
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "screenshots": [
-    { "src": "screenshots/01-blue.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "Dark navy under warm light, read as blue with a white reference" },
-    { "src": "screenshots/02-black.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "A black garment read as neutral black" },
-    { "src": "screenshots/03-calibrate.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "Calibration: white reference and your own black/blue samples" }
+    { "src": "screenshots/01-blue.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "Dark navy under warm light, read as blue after calibrating with white paper" },
+    { "src": "screenshots/02-black.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "A black garment, with a tip offering to turn on the phone's light" },
+    { "src": "screenshots/03-calibrate.jpg", "sizes": "780x1688", "type": "image/jpeg", "form_factor": "narrow", "label": "Calibrating with white paper, step by step" }
   ]
 }

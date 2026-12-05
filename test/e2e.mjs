@@ -5,9 +5,9 @@
 //
 // getUserMedia is replaced by a canvas stream so the test controls exact
 // colours: a wall under a warm residual cast, white paper, black fabric, very
-// dark navy, jeans, and red and green fabric (which should read NEITHER). It
-// then drives the real UI: camera mode, setting a white reference with the
-// shutter, teaching samples, scene mode, reload.
+// dark navy, jeans, and red and green fabric (which should read "Neither"). It
+// then drives the real UI: Quick mode, calibrating with white paper, holding
+// an answer and confirming or correcting it, Auto mode, reload.
 
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
@@ -79,7 +79,12 @@ const fakeCamera = () => {
 };
 
 const browser = await chromium.launch();
-const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: OUT ? 2 : 1, isMobile: true, hasTouch: true });
+// E2E_COLOR_SCHEME=dark checks the dark theme; E2E_VIEWPORT=1280x800 the wide layout.
+const [vw, vh] = (process.env.E2E_VIEWPORT || '390x844').split('x').map(Number);
+const ctx = await browser.newContext({
+  viewport: { width: vw, height: vh }, deviceScaleFactor: OUT ? 2 : 1, isMobile: vw < 760, hasTouch: vw < 760,
+  colorScheme: process.env.E2E_COLOR_SCHEME === 'dark' ? 'dark' : 'light',
+});
 await ctx.addInitScript(fakeCamera);
 const page = await ctx.newPage();
 const errors = [];
@@ -89,118 +94,122 @@ page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 const read = async () => page.evaluate(() => ({
   word: document.getElementById('word').textContent,
   sub: document.getElementById('sub').textContent,
-  hint: document.getElementById('hint').hidden ? '' : document.getElementById('hint').textContent,
+  hint: document.getElementById('hint').hidden ? '' : document.getElementById('hint').textContent.trim(),
   status: document.getElementById('statusText').textContent,
 }));
 const scene = (s) => page.evaluate((v) => (window.__scene = v), s);
 const settle = () => page.waitForTimeout(1600);
 const shot = (name) => OUT && page.screenshot({ path: `${OUT}/${name}.png` });
 const results = [];
-const expect = (name, got, want) => {
-  const pass = want.test(got.word);
+const check = (name, pass, detail = '') => {
   results.push(pass);
-  console.log(`${pass ? 'PASS' : 'FAIL'}  ${name.padEnd(34)} ${got.word.padEnd(7)} ${got.sub}${got.hint ? `  [hint: ${got.hint}]` : ''}`);
+  console.log(`${pass ? 'PASS' : 'FAIL'}  ${name.padEnd(36)} ${detail}`);
 };
+const expect = (name, got, want) => check(name, want.test(got.word), `${got.word.padEnd(15)} ${got.sub}${got.hint ? `  [tip: ${got.hint}]` : ''}`);
+const visible = (sel) => page.evaluate((q) => { const e = document.querySelector(q); return !!e && !e.hidden && e.offsetParent !== null; }, sel);
 
 await page.goto(URL);
 await shot('0-start');
 await page.click('#startBtn');
-await page.waitForSelector('#helpSheet:not([hidden])');
-await shot('1-help');
-await page.click('#helpSheet [data-close]');
+await page.waitForFunction(() => document.getElementById('start').hidden, null, { timeout: 5000 });
+check('no help sheet over the camera on first run', !(await visible('#helpSheet .sheet-body')));
 await page.click('#torchBtn');
-const torchOn = (await page.getAttribute('#torchBtn', 'aria-pressed')) === 'true';
-results.push(torchOn);
-console.log(`${torchOn ? 'PASS' : 'FAIL'}  torch button toggles on`);
+check('light button toggles on', (await page.getAttribute('#torchBtn', 'aria-pressed')) === 'true', await page.textContent('#torchLabel'));
 await page.click('#torchBtn');
 
 await scene('black'); await settle();
-expect('camera WB · black', await read(), /^BLACK/);
-await shot('2-camera-black');
+const camBlack = await read();
+expect('quick · black', camBlack, /^(Probably )?black$/i);
+check('warm-light tip offers a fix', /Turn on light/.test(camBlack.hint), camBlack.hint);
+await shot('1-quick-black');
 await scene('navy'); await settle();
-expect('camera WB · very dark navy', await read(), /./); // borderline by design without a reference
-await shot('3-camera-navy');
+expect('quick · very dark navy', await read(), /./); // borderline by design without calibration
 await scene('red'); await settle();
 const camRed = await read();
-expect('camera WB · red', camRed, /^NEITHER$/);
-results.push(/red/.test(camRed.sub));
+expect('quick · red', camRed, /^Neither$/);
+check('names the colour', /red/.test(camRed.sub), camRed.sub);
 
-// White reference: switch mode → banner → paper → shutter.
+// White paper: choose the mode → guided steps → paper in the box → "Use this paper".
 await page.click('.modes [data-mode="white"]');
 await page.waitForSelector('#banner:not([hidden])');
+check('calibration steps replace the answer', await visible('#whiteGo') && !(await visible('#word')));
 await scene('paper'); await settle();
-await shot('4-white-pending');
-await page.click('#shutter');
-await page.waitForFunction(() => !document.getElementById('toast').hidden && /White reference saved/.test(document.getElementById('toast').textContent), null, { timeout: 5000 });
-console.log('PASS  white reference saved             ', (await read()).status, '|', await page.textContent('#toast'));
-const locked = await page.evaluate(() => window.__applied.some((a) => a.includes('"whiteBalanceMode":"manual"')));
-results.push(locked);
-console.log(`${locked ? 'PASS' : 'FAIL'}  white balance lock requested`);
+check('paper check says it is usable', /Looks good/.test(await page.textContent('#whiteCheck')), await page.textContent('#whiteCheck'));
+await shot('2-calibrate');
+await page.click('#whiteGo');
+await page.waitForFunction(() => !document.getElementById('toast').hidden && /Calibrated/.test(document.getElementById('toast').textContent), null, { timeout: 5000 });
+check('calibrated', true, `${(await read()).status} | ${await page.textContent('#toast')}`);
+check('colour balance lock requested', await page.evaluate(() => window.__applied.some((a) => a.includes('"whiteBalanceMode":"manual"'))));
 
 await scene('navy'); await settle();
-expect('white ref · very dark navy', await read(), /^BLUE$/);
-await shot('5-white-navy');
+expect('paper · very dark navy', await read(), /^Blue$/);
+await shot('3-paper-navy');
 await scene('denim'); await settle();
 const jeans = await read();
-expect('white ref · jeans (white weft)', jeans, /^BLUE$/);
-results.push(/ignoring light threads/.test(jeans.sub));
-await shot('5b-white-denim');
+expect('paper · jeans (white weft)', jeans, /^Blue$/);
+check('jeans read from the dyed threads', /dyed threads/.test(jeans.sub));
+await shot('3b-paper-jeans');
 await scene('black'); await settle();
-expect('white ref · black', await read(), /^BLACK$/);
-await shot('6-white-black');
+expect('paper · black', await read(), /^Black$/);
 for (const [kind, name] of [['red', /red/], ['green', /green/]]) {
   await scene(kind); await settle();
   const r = await read();
-  expect(`white ref · ${kind}`, r, /^NEITHER$/);
-  results.push(name.test(r.sub));
-  if (kind === 'green') await shot('6b-white-neither');
+  expect(`paper · ${kind}`, r, /^Neither$/);
+  check(`names ${kind}`, name.test(r.sub), r.sub);
 }
+await shot('4-paper-neither');
+// Hold a "Neither" answer: you can confirm it or say it's actually black/blue.
 await page.click('#shutter');
-await page.waitForSelector('#captureSheet:not([hidden])');
-const cap = await page.evaluate(() => ({ word: document.getElementById('capWord').textContent, stats: document.getElementById('capStats').textContent }));
-const capOk = cap.word === 'NEITHER' && /teach it/.test(cap.stats);
-results.push(capOk);
-console.log(`${capOk ? 'PASS' : 'FAIL'}  capture sheet · neither              ${cap.word} | ${cap.stats}`);
-await page.waitForTimeout(400);
-await shot('6c-capture-neither');
-await page.click('#capDone');
-await page.waitForSelector('#captureSheet', { state: 'hidden' });
+await page.waitForSelector('#actHeld:not([hidden])');
+const heldNeither = await page.evaluate(() => ({
+  q: document.querySelector('#actHeld .act-q').textContent,
+  shown: [...document.querySelectorAll('#actHeld .choice')].filter((b) => !b.hidden).map((b) => b.textContent.trim()),
+}));
+check('held neither: confirm or correct', heldNeither.q === 'Is this right?' && heldNeither.shown.join('|') === "Yes|It's black|It's blue", heldNeither.shown.join(' | '));
+await page.click('#resumeBtn');
+await page.waitForSelector('#actLive:not([hidden])');
+
 await scene('black'); await settle();
 await page.click('#torchBtn');
 await page.waitForTimeout(300);
 const mismatch = (await read()).hint;
-results.push(/taken with the torch off/.test(mismatch));
-console.log(`${/torch off/.test(mismatch) ? 'PASS' : 'FAIL'}  torch-mismatch warning                 ${mismatch}`);
+check('light-mismatch tip', /calibrated with the light off/.test(mismatch) && /Recalibrate/.test(mismatch), mismatch);
 await page.click('#torchBtn');
 
-// Teach: capture black → "It's black"; capture navy → "It's blue".
+// Teach: hold black → "Yes"; hold navy → "Yes". Each held answer offers the opposite as a correction.
+await page.waitForTimeout(400);
 await page.click('#shutter');
-await page.waitForSelector('#captureSheet:not([hidden])');
-await page.waitForTimeout(500);
-await shot('7-capture-sheet');
-await page.click('#teachBlack');
+await page.waitForSelector('#actHeld:not([hidden])');
+await page.waitForTimeout(300);
+await shot('5-held-black');
+const heldBlack = await page.evaluate(() => [...document.querySelectorAll('#actHeld .choice')].filter((b) => !b.hidden).map((b) => b.textContent.trim()));
+check('held black: Yes / No, it\'s blue', heldBlack.join('|') === "Yes|No, it's blue", heldBlack.join(' | '));
+await page.click('#teachYes');
 await scene('navy'); await settle();
 await page.click('#shutter');
-await page.waitForSelector('#captureSheet:not([hidden])');
-await page.click('#teachBlue');
+await page.waitForSelector('#actHeld:not([hidden])');
+await page.click('#teachYes');
 await page.waitForTimeout(300);
-console.log('INFO  toast after teaching:              ', await page.textContent('#toast'));
+console.log('INFO  toast after teaching:               ', await page.textContent('#toast'));
 await page.click('#calibBtn');
 await page.waitForSelector('#settingsSheet:not([hidden])');
 await page.waitForTimeout(400);
-await shot('8-calibrate');
+await shot('6-settings');
 const modelText = await page.textContent('#modelText');
-console.log('INFO  model:                             ', modelText);
-results.push(/balanced between your 1 black and 1 blue/.test(modelText));
+check('examples tune the dividing line', /between your 1 black example and 1 blue example/.test(modelText), modelText);
 await page.click('#settingsSheet [data-close]');
+await page.click('#helpBtn');
+await page.waitForSelector('#helpSheet:not([hidden])');
+await page.waitForTimeout(400);
+await shot('7-help');
+await page.click('#helpSheet [data-close]');
 
-// Scene mode (estimates the warm cast from the wall around the box).
+// Auto (estimates the warm cast from the wall around the box).
 await page.click('.modes [data-mode="scene"]');
 await scene('navy'); await settle();
-expect('scene · very dark navy', await read(), /^BLUE/);
+expect('auto · very dark navy', await read(), /^(Probably )?blue$/i);
 await scene('black'); await settle();
-expect('scene · black', await read(), /^BLACK/);
-await shot('9-scene-black');
+expect('auto · black', await read(), /^(Probably )?black$/i);
 
 // Persistence across reloads.
 await page.click('.modes [data-mode="white"]');
@@ -208,12 +217,9 @@ await page.reload();
 await page.click('#startBtn').catch(() => {});
 await page.waitForFunction(() => document.getElementById('start').hidden, null, { timeout: 5000 });
 await scene('navy'); await settle();
-const after = await read();
-expect('after reload · navy (white ref kept)', after, /^BLUE$/);
+expect('after reload · navy (calibration kept)', await read(), /^Blue$/);
 const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('black-or-blue:v1')));
-const persisted = !!saved.whiteRef && saved.samples.length === 2;
-results.push(persisted);
-console.log(`${persisted ? 'PASS' : 'FAIL'}  calibration persisted                  whiteRef=${!!saved.whiteRef} samples=${saved.samples.length}`);
+check('calibration persisted', !!saved.whiteRef && saved.samples.length === 2, `whiteRef=${!!saved.whiteRef} samples=${saved.samples.length}`);
 
 if (errors.length) console.log('Page errors:\n  ' + errors.join('\n  '));
 await browser.close();

@@ -5,7 +5,7 @@ import { VERSION } from './version.js';
 // Default black/blue boundary on the `yb` blueness axis, per white-balance
 // mode. Chosen with test/simulate.mjs (spectral fabrics × indoor lights).
 const DEFAULT_T = { camera: 0.2, scene: 0.2, white: 0.2 };
-const MODE_NAME = { camera: 'Camera WB', scene: 'Scene', white: 'White Ref' };
+const MODE_NAME = { camera: 'Quick', scene: 'Auto', white: 'White paper' };
 const MODES = ['camera', 'scene', 'white'];
 const ALPHA = { l: 0.45, m: 0.22, h: 0.1 }; // EMA weight per analysed frame (~15 fps)
 // The box is analysed at (up to) camera resolution: downsampling first would
@@ -23,15 +23,18 @@ const freezeCanvas = $('freeze');
 const reticle = $('reticle');
 const progressRect = reticle.querySelector('.progress rect');
 const ui = {
-  word: $('word'), sub: $('sub'), hint: $('hint'), swatch: $('swatch'), marker: $('gaugeMarker'),
-  numbers: $('numbers'), banner: $('banner'), bannerText: $('bannerText'), srLive: $('srLive'),
-  statusChip: $('statusChip'), statusText: $('statusText'), torchBtn: $('torchBtn'), flipBtn: $('flipBtn'),
-  thumbSwatch: $('thumbSwatch'), shutter: $('shutter'), toast: $('toast'),
+  word: $('word'), sub: $('sub'), hint: $('hint'), hintText: $('hintText'), hintAction: $('hintAction'),
+  swatch: $('swatch'), marker: $('gaugeMarker'), confFill: $('confFill'), confText: $('confText'),
+  numbers: $('numbers'), banner: $('banner'), whiteCheck: $('whiteCheck'), srLive: $('srLive'),
+  statusChip: $('statusChip'), statusText: $('statusText'), modeDesc: $('modeDesc'), scanCaption: $('scanCaption'),
+  torchBtn: $('torchBtn'), torchLabel: $('torchLabel'), flipBtn: $('flipBtn'), shutter: $('shutter'), toast: $('toast'),
+  actLive: $('actLive'), actHeld: $('actHeld'), actWhite: $('actWhite'),
 };
 
 let state = Store.load();
 let model = null;
-let snapshot = null; // the reading frozen by the shutter
+let snapshot = null; // the reading held by "Hold this result"
+let hintAction = null; // what the tip's button does right now
 
 const cam = {
   stream: null, track: null, caps: {}, devices: [],
@@ -120,7 +123,7 @@ async function startCamera(deviceId = state.settings.deviceId) {
   updateTorchUi();
 
   cam.track.addEventListener('ended', () => {
-    if (cam.track && cam.track.readyState === 'ended') showStart('The camera stopped. Tap to restart it.');
+    if (cam.track && cam.track.readyState === 'ended') showStart('The camera stopped. Tap below to restart it.');
   });
   if (state.settings.wbLock && cam.lockSupported) {
     // Let auto-white-balance settle on the scene before freezing it.
@@ -158,14 +161,16 @@ async function setTorch(on) {
     cam.torch = on;
   } catch {
     cam.torch = false;
-    toast('Could not switch the torch');
+    toast("Could not switch the phone's light");
   }
   updateTorchUi();
+  renderChrome();
 }
 
 function updateTorchUi() {
   ui.torchBtn.setAttribute('aria-pressed', String(cam.torch));
   ui.torchBtn.querySelector('use').setAttribute('href', cam.torch ? '#i-bolt' : '#i-bolt-off');
+  ui.torchLabel.textContent = cam.torch ? 'Light on' : 'Light off';
   $('torchToggle').checked = cam.torch;
 }
 
@@ -289,6 +294,7 @@ function tick(now) {
   }
 
   if (live.collect) collectFrame(roi);
+  if (live.pending === 'white') renderWhiteCheck(roi);
 
   live.result = computeResult();
   renderLive(live.result, now);
@@ -344,15 +350,24 @@ function computeResult() {
   };
 }
 
-const WORD = { black: 'BLACK', blue: 'BLUE', neither: 'NEITHER' };
-const isSure = (res) => res.sure >= 0.65;
+const NAME = { black: 'Black', blue: 'Blue', neither: 'Neither' };
+const sureLevel = (res) => (res.sure >= 0.8 ? 'high' : res.sure >= 0.6 ? 'mid' : 'low');
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
-/** Subtitle: what the tint looks like, plus how sure. */
+/** The answer in plain words: "Blue", "Probably black", "Hard to tell". */
+function headline(res) {
+  const lvl = sureLevel(res);
+  if (lvl === 'high') return NAME[res.label];
+  if (lvl === 'mid') return res.label === 'neither' ? 'Probably neither' : `Probably ${res.label}`;
+  return 'Hard to tell';
+}
+
+/** The line under the answer: what it looks like. */
 function describe(res, boundary) {
-  const what = res.label === 'neither'
-    ? `looks ${A.hueName(res.rg, res.yb)}`
-    : `${A.describeTint(res.rg, res.yb, boundary)}${res.mixed ? ' · ignoring light threads' : ''}`;
-  return `${what} · ${confidenceText(res)}`;
+  if (res.label === 'neither') return `Looks ${A.hueName(res.rg, res.yb)}, not black or blue`;
+  const tint = cap(A.describeTint(res.rg, res.yb, boundary));
+  const lean = sureLevel(res) === 'low' ? `Leaning ${res.label} · ` : '';
+  return `${lean}${tint}${res.mixed ? ' · reading the dyed threads' : ''}`;
 }
 
 /** The colour chip: dark for black/blue (as they are), lighter for other colours so the hue shows. */
@@ -366,51 +381,65 @@ function gaugePos(yb) {
 
 function confidenceText(res) {
   const pct = Math.round(100 * res.sure);
-  return pct >= 97 ? 'very sure' : pct >= 80 ? `${pct}% sure` : pct >= 65 ? `${pct}% — fairly sure` : 'close call';
+  return pct >= 97 ? 'Very sure' : pct >= 80 ? `Sure · ${pct}%` : pct >= 60 ? `Fairly · ${pct}%` : 'Not sure';
 }
 
+/** One tip at a time, most useful first, each with a button that fixes it where possible. */
 function hintFor(res) {
   const m = state.settings.mode;
   const roi = live.lastRoi;
-  if (live.pending) return null; // the banner already says what to do
-  if (roi && !roi.ok && roi.reason === 'clipped') return 'Too bright / glare — tilt the phone a little';
+  const torch = cam.torchSupported && !cam.torch ? { label: 'Turn on light', run: () => setTorch(true) } : null;
+  const paper = { label: 'Calibrate', run: startWhite };
+  if (live.pending || live.frozen) return null;
+  if (roi && !roi.ok && roi.reason === 'clipped') return { text: 'Too much glare. Tilt the phone a little.' };
   if (!res) return null;
-  if (res.level < 0.004) return cam.torchSupported && !cam.torch ? 'Very dark — turn on the torch ⚡' : 'Very dark — add more light';
-  if (res.jitter > 0.12) return 'Hold steady…';
-  if (res.cellSd > 0.22) return 'Mixed colours in the box — aim at plain fabric';
-  if (res.mixed && res.label !== 'neither' && res.confidence < 0.5) return 'Lighter threads mixed in — move closer so they look sharp';
-  if (m === 'white' && !state.whiteRef) return 'No white reference yet — tap the shutter with white paper in the box';
+  if (res.level < 0.004) return { text: "It's too dark to see colour.", action: torch };
+  if (res.jitter > 0.12) return { text: 'Hold steady…' };
+  if (res.cellSd > 0.22) return { text: 'Different colours in the box. Aim at a plain area.' };
+  if (res.mixed && res.label !== 'neither' && res.confidence < 0.5) return { text: 'Move closer so the threads look sharp.' };
+  if (m === 'white' && !state.whiteRef) return { text: 'Calibrate with white paper first.', action: paper };
   if (m === 'white' && cam.torchSupported && state.whiteRef.torch !== cam.torch) {
-    return `White ref was taken with the torch ${state.whiteRef.torch ? 'on' : 'off'}`;
+    return { text: `You calibrated with the light ${state.whiteRef.torch ? 'on' : 'off'}.`, action: { label: 'Recalibrate', run: startWhite } };
   }
-  if (m === 'scene' && !res.il.ok) return 'Not enough background for Scene — step back, or use White Ref';
-  if (model.source === 'conflict') return 'Your samples overlap — review them in Calibrate';
+  if (m === 'scene' && !res.il.ok) return { text: 'Step back so some of the room shows around the clothes.', action: { label: 'Use paper', run: startWhite } };
+  if (model.source === 'conflict') return { text: 'Some of your examples disagree.', action: { label: 'Review', run: () => openSheet('settingsSheet') } };
   if (m === 'camera' && res.yb < -0.3 && !cam.torch) {
-    return `Warm light — dark navy can read as black. Try ${cam.torchSupported ? 'the torch or ' : ''}White Ref`;
+    return { text: 'Warm indoor light can make navy look black.', action: torch || paper };
   }
   return null;
 }
 
-function renderLive(res, now) {
-  const hint = hintFor(res);
-  ui.hint.hidden = !hint;
-  if (hint) ui.hint.textContent = hint;
+function renderHint(res) {
+  const h = hintFor(res);
+  ui.hint.hidden = !h;
+  hintAction = h?.action ?? null;
+  if (!h) return;
+  ui.hintText.textContent = h.text;
+  ui.hintAction.hidden = !hintAction;
+  if (hintAction) ui.hintAction.textContent = hintAction.label;
+}
 
+function renderLive(res, now) {
+  renderHint(res);
   if (!res) {
     app.dataset.state = 'idle';
     delete app.dataset.verdict;
-    ui.word.textContent = '—';
-    ui.sub.textContent = 'Aim the box at the fabric';
+    delete app.dataset.sure;
+    ui.word.textContent = 'Point at the clothes';
+    ui.sub.textContent = 'Fill the box with plain fabric';
+    ui.confFill.style.width = '0%';
+    ui.confText.textContent = '—';
     return;
   }
   app.dataset.state = 'live';
-  const confident = isSure(res);
   app.dataset.verdict = res.label;
-  app.dataset.confident = String(confident);
-  ui.word.textContent = WORD[res.label] + (confident ? '' : '?');
+  app.dataset.sure = sureLevel(res);
+  ui.word.textContent = headline(res);
+  ui.sub.textContent = describe(res, model.t);
   ui.swatch.style.background = rgbCss(chip(res));
   ui.marker.style.left = `${(gaugePos(res.yb) * 100).toFixed(1)}%`;
-  ui.sub.textContent = describe(res, model.t);
+  ui.confFill.style.width = `${Math.max(4, Math.min(100, (res.sure - 0.5) * 200)).toFixed(0)}%`;
+  ui.confText.textContent = confidenceText(res);
 
   if (state.settings.showNumbers) {
     const r = res;
@@ -423,17 +452,29 @@ function renderLive(res, now) {
       `box ${roiCanvas.width}px  light threads ${(() => { const b = live.lastRoi?.bright; return b ? `blue ${(b.yb - r.il.yb).toFixed(3)} ×${b.ratio.toFixed(1)} brighter` : '—'; })()}${r.mixed ? '  (ignored)' : ''}`;
   } else ui.numbers.hidden = true;
 
-  // Screen readers: announce only once a label has been stable for a moment.
-  const label = confident ? res.label : 'unsure';
-  if (label !== live.stableLabel) {
-    live.stableLabel = label;
+  // Screen readers: announce only once an answer has been stable for a moment.
+  const said = `${headline(res)}. ${describe(res, model.t)}.`;
+  const key = `${res.label}:${sureLevel(res)}`;
+  if (key !== live.stableLabel) {
+    live.stableLabel = key;
     live.stableSince = now;
-  } else if (now - live.stableSince > 1200 && live.spoken !== label) {
-    live.spoken = label;
-    ui.srLive.textContent = label === 'unsure' ? 'Not sure yet'
-      : label === 'neither' ? `Neither black nor blue: looks ${A.hueName(res.rg, res.yb)}, ${confidenceText(res)}`
-        : `${label}, ${confidenceText(res)}`;
+  } else if (now - live.stableSince > 1200 && live.spoken !== key) {
+    live.spoken = key;
+    ui.srLive.textContent = said;
   }
+}
+
+/** While calibrating: is what's in the box usable as white paper? */
+function renderWhiteCheck(roi) {
+  let msg = 'Looks good. Tap “Use this paper”.';
+  let ok = true;
+  if (live.collect) msg = 'Hold still…';
+  else if (!roi.ok && roi.reason === 'clipped') { msg = 'Too bright. Tilt the paper away from the light.'; ok = false; }
+  else if (!roi.ok || roi.level < 0.02) { msg = 'Too dark. Add some light.'; ok = false; }
+  else if (roi.cellSdYb > 0.15) { msg = 'Fill the whole box with the paper.'; ok = false; }
+  else if (Math.hypot(roi.rg, roi.yb) > 1.2) { msg = "That doesn't look white. Use plain paper."; ok = false; }
+  ui.whiteCheck.textContent = msg;
+  ui.whiteCheck.dataset.ok = String(ok);
 }
 
 function renderChrome() {
@@ -441,30 +482,69 @@ function renderChrome() {
   document.querySelectorAll('.modes button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
   reticle.dataset.size = state.settings.roiSize;
 
-  let text = MODE_NAME[m];
-  let cls = '';
+  // Light-correction status + a one-line explanation of the chosen mode.
+  const n = state.samples.filter((x) => x.mode === m).length;
+  const examples = n ? ` · ${n} example${n === 1 ? '' : 's'}` : '';
+  const wr = state.whiteRef;
+  let text, cls;
   if (m === 'white') {
-    text = state.whiteRef ? `White ref · ${ago(state.whiteRef.t).replace(' ago', '')}` : 'White ref · not set';
-    cls = state.whiteRef ? 'good' : 'warn';
+    text = wr ? `Calibrated ${ago(wr.t)}` : 'Not calibrated';
+    cls = wr ? 'good' : 'warn';
+    ui.modeDesc.innerHTML = wr
+      ? `Most accurate indoors. Recalibrate when the lighting changes. <button type="button" data-act="white">Recalibrate</button>`
+      : `Most accurate indoors. You'll need a sheet of plain white paper. <button type="button" data-act="white">Calibrate now</button>`;
   } else if (m === 'scene') {
-    text = 'Scene WB';
+    text = 'On';
     cls = 'good';
+    ui.modeDesc.textContent = 'Removes the colour of the room light, judged from the walls and things around the clothes.';
+  } else {
+    text = cam.torch ? 'Light on' : "Phone's colours";
+    cls = '';
+    ui.modeDesc.textContent = "Uses the phone's own colours. Good in daylight or with the phone's light on.";
   }
-  if (model.source !== 'default') text += ' · tuned';
-  ui.statusText.textContent = text;
-  ui.statusChip.className = `status-chip ${cls}`;
+  ui.statusText.textContent = text + examples;
+  ui.statusChip.className = `status ${cls}`;
 
+  // What the bottom bar offers: hold the answer, give feedback on it, or finish calibrating.
+  const pending = live.pending === 'white';
   app.dataset.pending = live.pending || '';
-  ui.banner.hidden = !live.pending;
-  if (live.pending === 'white') ui.bannerText.textContent = 'Fill the box with white paper, then tap the shutter';
+  app.dataset.held = String(live.frozen);
+  ui.banner.hidden = !pending;
+  ui.actWhite.hidden = !pending;
+  ui.actHeld.hidden = pending || !live.frozen;
+  ui.actLive.hidden = pending || live.frozen;
+  ui.scanCaption.textContent = pending ? 'Fill the box with white paper' : live.frozen ? 'Paused' : 'Fill the box with the fabric';
+  if (live.frozen && snapshot) renderHeld();
+}
+
+/** Feedback buttons for a held answer: confirm it, or correct it. */
+function renderHeld() {
+  const s = snapshot;
+  const unsure = sureLevel(s) === 'low';
+  ui.actHeld.querySelector('.act-q').textContent = unsure ? 'What is it really?' : 'Is this right?';
+  $('teachYes').hidden = unsure;
+  $('teachBlack').hidden = !unsure && s.label === 'black';
+  $('teachBlue').hidden = !unsure && s.label === 'blue';
+  const no = !unsure && s.label !== 'neither' ? 'No, it' : 'It';
+  $('teachBlack').lastChild.textContent = `${no}'s black`;
+  $('teachBlue').lastChild.textContent = `${no}'s blue`;
 }
 
 // ---------------------------------------------------------------- white reference
 
 function beginWhite() {
   live.pending = 'white';
+  if (live.frozen) resume();
   closeSheets();
+  ui.whiteCheck.textContent = 'Waiting for the camera…';
+  ui.whiteCheck.dataset.ok = 'false';
   renderChrome();
+}
+
+/** Switch to White paper and walk through calibrating. */
+function startWhite() {
+  if (state.settings.mode !== 'white') setMode('white');
+  beginWhite();
 }
 
 function cancelPending() {
@@ -519,7 +599,7 @@ async function setWhite(w) {
   rebuildModel();
   renderChrome();
   renderSettings();
-  toast(locked ? 'White reference saved · camera white balance locked' : 'White reference saved');
+  toast(locked ? 'Calibrated · camera colour balance locked' : 'Calibrated for this light');
 }
 
 // ---------------------------------------------------------------- capture
@@ -536,6 +616,7 @@ function freezeFrame() {
 function onShutter() {
   if (!cam.stream) return;
   if (live.pending === 'white') return captureWhite();
+  if (live.frozen) return resume();
   const res = live.result;
   if (!res) return toast('Aim the box at some fabric first');
   freezeFrame();
@@ -545,61 +626,39 @@ function onShutter() {
   fl.classList.add('go');
   navigator.vibrate?.(8);
   live.frozen = true;
-  const roi = live.lastRoi || {};
-  snapshot = {
-    ...res, mode: state.settings.mode, torch: cam.torch, t: Date.now(),
-    boundary: model.t, source: model.source, clipped: roi.clippedFrac ?? 0,
-    swatch: chip(res),
-  };
-  ui.thumbSwatch.style.background = rgbCss(snapshot.swatch);
-  openCapture();
-}
-
-function openCapture() {
-  const s = snapshot;
-  $('capSwatch').style.background = rgbCss(s.swatch);
-  const w = $('capWord');
-  w.textContent = WORD[s.label];
-  w.className = `cap-word ${s.label}`;
-  $('capSub').textContent = describe(s, s.boundary);
-  const src = { default: 'default', learned: 'learned', 'black-only': 'learned', 'blue-only': 'learned', conflict: 'samples conflict' }[s.source];
-  $('capStats').innerHTML =
-    (s.label === 'neither'
-      ? `Colour distance from black/blue <b>${s.nd.toFixed(1)}</b> (above 2 reads as neither)<br>` +
-        'If it really is black or blue, teach it below.<br>'
-      : `Blueness <b>${fmt(s.yb)}</b> vs boundary <b>${fmt(s.boundary)}</b> (${src})<br>`) +
-    `${MODE_NAME[s.mode]}${s.torch ? ' · torch on' : ''} · light correction ${fmt(s.il.yb)}`;
-  $('capMode').textContent = MODE_NAME[s.mode];
-  openSheet('captureSheet');
+  snapshot = { ...res, mode: state.settings.mode, torch: cam.torch, t: Date.now() };
+  renderHint(res);
+  renderChrome();
 }
 
 function resume() {
   live.frozen = false;
   freezeCanvas.hidden = true;
   snapshot = null;
+  renderChrome();
 }
 
 function teach(label) {
   const s = snapshot;
   if (!s) return;
-  if (s.mode === 'white' && !state.whiteRef) return toast('Set a white reference first');
-  const before = model.t;
+  if (s.mode === 'white' && !state.whiteRef) return toast('Calibrate with white paper first');
+  const confirmed = s.label === label && sureLevel(s) !== 'low';
   state.samples.push({
     id: Math.random().toString(36).slice(2, 10), label, yb: s.yb, rg: s.rg, mode: s.mode, t: Date.now(), torch: s.torch,
   });
   persist();
   rebuildModel();
-  closeSheets();
-  renderChrome();
-  const moved = Math.abs(model.t - before) >= 0.005 ? ` · boundary ${fmt(before)} → ${fmt(model.t)}` : '';
-  toast(`Saved as ${label}${moved}`);
+  resume();
+  toast(confirmed ? `Thanks! Saved as an example of ${label}.` : `Thanks! It will lean towards ${label} for fabric like this.`);
 }
 
-function whiteFromSnapshot() {
-  const s = snapshot;
-  if (!s) return;
-  closeSheets();
-  setWhite({ rg: s.raw.rg, yb: s.raw.yb, level: s.level, cellSd: s.cellSd, clipped: s.clipped });
+function teachYes() {
+  if (!snapshot) return;
+  if (snapshot.label === 'neither') {
+    resume();
+    return toast('Thanks!');
+  }
+  teach(snapshot.label);
 }
 
 // ---------------------------------------------------------------- sheets
@@ -613,9 +672,7 @@ function openSheet(id) {
 }
 
 function closeSheets() {
-  const wasCapture = !$('captureSheet').hidden;
   document.querySelectorAll('.sheet').forEach((s) => (s.hidden = true));
-  if (wasCapture) resume();
   if (!state.seenHelp) {
     state.seenHelp = true;
     persist();
@@ -631,26 +688,28 @@ function renderSettings() {
   const wrSw = $('wrSwatch');
   wrSw.classList.toggle('empty', !wr);
   wrSw.style.background = wr ? rgbCss(A.swatch(wr.rg, wr.yb, 0.55)) : '';
-  $('wrTitle').textContent = wr ? `Set ${ago(wr.t)}` : 'Not set';
+  $('wrTitle').textContent = wr ? `Calibrated ${ago(wr.t)}` : 'Not calibrated';
   if (wr) {
-    const tint = wr.yb < -0.15 ? 'warm (yellowish) light' : wr.yb > 0.15 ? 'cool (bluish) light' : 'fairly neutral light';
-    $('wrDetail').textContent = `Camera saw the paper as ${tint}${wr.torch ? ' · torch on' : ''}${wr.locked ? ' · WB locked' : ''}. Re-set it when the lighting changes.`;
+    const tint = wr.yb < -0.15 ? 'warm (yellowish)' : wr.yb > 0.15 ? 'cool (bluish)' : 'fairly neutral';
+    $('wrDetail').textContent = `The light looked ${tint}${wr.torch ? ', with the phone light on' : ''}${wr.locked ? '. Camera colour balance locked' : ''}. Recalibrate when the lighting changes.`;
   } else {
-    $('wrDetail').textContent = 'Point the box at plain white or grey paper under the same light.';
+    $('wrDetail').textContent = 'Hold plain white paper under the same light as the clothes.';
   }
+  $('wrSet').textContent = wr ? 'Recalibrate' : 'Calibrate now';
   $('wrClear').disabled = !wr;
 
   // Samples + model
   $('sampleModeName').textContent = MODE_NAME[m];
   const t0 = DEFAULT_T[m];
-  const bias = st.bias ? ` Lean ${st.bias < 0 ? 'blue' : 'black'} ${Math.abs(Math.round(st.bias * 100))} applied.` : '';
+  const bias = st.bias ? ` Leaning towards ${st.bias < 0 ? 'blue' : 'black'} as set below.` : '';
   const k = model.black?.n ?? 0, b = model.blue?.n ?? 0;
+  const ex = (c, w) => `${c} ${w} example${c === 1 ? '' : 's'}`;
   $('modelText').textContent = {
-    default: `Using the default boundary (${fmt(t0)}). Add samples to tune it.`,
-    learned: `Boundary ${fmt(model.base)} — balanced between your ${k} black and ${b} blue sample${k + b > 2 ? 's' : ''}.`,
-    'black-only': `Boundary ${fmt(model.base)} — just above your black sample${k > 1 ? 's' : ''}. Add a blue one to refine.`,
-    'blue-only': `Boundary ${fmt(model.base)} — just below your blue sample${b > 1 ? 's' : ''}. Add a black one to refine.`,
-    conflict: 'Your black samples read bluer than your blue ones. Check the lighting / white reference, or delete odd samples.',
+    default: `No examples yet, so it uses the standard dividing line (${fmt(t0)}). Add a few to tune it to your clothes.`,
+    learned: `Dividing line ${fmt(model.base)}, halfway between your ${ex(k, 'black')} and ${ex(b, 'blue')}.`,
+    'black-only': `Dividing line ${fmt(model.base)}, just above your ${ex(k, 'black')}. Add a blue one to refine it.`,
+    'blue-only': `Dividing line ${fmt(model.base)}, just below your ${ex(b, 'blue')}. Add a black one to refine it.`,
+    conflict: 'Some of your black examples look bluer than your blue ones. Check the lighting or calibration, or remove odd ones.',
   }[model.source] + bias;
   drawStrip();
 
@@ -658,7 +717,7 @@ function renderSettings() {
   list.textContent = '';
   const sorted = [...state.samples].sort((x, y) => (x.mode === m) - (y.mode === m) || x.t - y.t).reverse();
   if (!sorted.length) {
-    list.innerHTML = '<div class="empty-note">No samples yet.</div>';
+    list.innerHTML = '<div class="empty-note">No examples yet.</div>';
   }
   for (const s of sorted) {
     const row = document.createElement('div');
@@ -666,8 +725,8 @@ function renderSettings() {
     row.innerHTML =
       `<span class="sw" style="background:${rgbCss(A.swatch(s.rg, s.yb))}"></span>` +
       `<span class="tag ${s.label}">${s.label}</span>` +
-      `<span class="meta">${fmt(s.yb)} · ${s.mode === m ? '' : `${MODE_NAME[s.mode]} · `}${s.torch ? 'torch · ' : ''}${ago(s.t)}</span>` +
-      `<button type="button" aria-label="Delete sample"><svg><use href="#i-trash"/></svg></button>`;
+      `<span class="meta">${st.showNumbers ? `${fmt(s.yb)} · ` : ''}${s.mode === m ? '' : `${MODE_NAME[s.mode]} · `}${s.torch ? 'light on · ' : ''}${ago(s.t)}</span>` +
+      `<button type="button" aria-label="Remove example"><svg><use href="#i-trash"/></svg></button>`;
     row.querySelector('button').addEventListener('click', () => {
       state.samples = state.samples.filter((x) => x.id !== s.id);
       persist();
@@ -682,8 +741,8 @@ function renderSettings() {
   // Fine-tune
   const lean = Math.round(-st.bias * 100);
   $('bias').value = String(lean);
-  $('biasVal').textContent = lean === 0 ? 'neutral' : `${Math.abs(lean)} toward ${lean > 0 ? 'blue' : 'black'}`;
-  document.querySelectorAll('.seg').forEach((seg) => {
+  $('biasVal').textContent = lean === 0 ? 'neither' : `${lean > 0 ? 'blue' : 'black'} (${Math.abs(lean)})`;
+  document.querySelectorAll('.seg[data-setting]').forEach((seg) => {
     seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(st[seg.dataset.setting] === b.dataset.v)));
   });
   $('sceneStrength').value = String(Math.round(st.sceneStrength * 100));
@@ -708,7 +767,7 @@ function renderSettings() {
   });
   const s = cam.track?.getSettings?.() ?? {};
   $('capsText').textContent = cam.track
-    ? `${s.width ?? '?'}×${s.height ?? '?'} · torch ${cam.torchSupported ? 'available' : 'not available'} · white-balance lock ${cam.lockSupported ? 'available' : 'not available'} in this browser`
+    ? `${s.width ?? '?'}×${s.height ?? '?'} · phone light ${cam.torchSupported ? 'available' : 'not available'} · colour-balance lock ${cam.lockSupported ? 'available' : 'not available'} in this browser`
     : 'Camera not started.';
 }
 
@@ -723,20 +782,20 @@ function drawStrip() {
   const L = 14, R = 306, y = 40;
   const x = (v) => (L + ((v - lo) / (hi - lo)) * (R - L)).toFixed(1);
   let s =
-    `<defs><linearGradient id="sg" x1="0" x2="1"><stop offset="0" stop-color="#0b0b0c"/><stop offset="${((model.t - lo) / (hi - lo)).toFixed(3)}" stop-color="#2a2d36"/><stop offset="1" stop-color="#3d8bff"/></linearGradient></defs>` +
-    `<rect x="${L}" y="${y - 3}" width="${R - L}" height="6" rx="3" fill="url(#sg)" stroke="rgba(255,255,255,.25)" stroke-width=".5"/>` +
-    `<line x1="${x(0)}" x2="${x(0)}" y1="${y + 5}" y2="${y + 9}" stroke="rgba(255,255,255,.5)"/>` +
-    `<text x="${x(0)}" y="${y + 20}" fill="rgba(235,235,245,.45)" font-size="9" text-anchor="middle">neutral</text>` +
-    `<line x1="${x(model.t)}" x2="${x(model.t)}" y1="10" y2="${y + 24}" stroke="#ffd60a" stroke-width="2"/>` +
-    `<text x="${x(model.t)}" y="8" fill="#ffd60a" font-size="9.5" font-weight="600" text-anchor="middle">boundary ${fmt(model.t)}</text>` +
-    `<text x="${L}" y="80" fill="rgba(235,235,245,.6)" font-size="10" font-weight="700" letter-spacing=".08em">← BLACK</text>` +
-    `<text x="${R}" y="80" fill="rgba(235,235,245,.6)" font-size="10" font-weight="700" letter-spacing=".08em" text-anchor="end">BLUE →</text>`;
+    `<defs><linearGradient id="sg" x1="0" x2="1"><stop offset="0" stop-color="#0b0b0c"/><stop offset="${((model.t - lo) / (hi - lo)).toFixed(3)}" stop-color="#30343e"/><stop offset="1" stop-color="#3d8bff"/></linearGradient></defs>` +
+    `<rect x="${L}" y="${y - 3}" width="${R - L}" height="6" rx="3" fill="url(#sg)"/>` +
+    `<line class="zero" x1="${x(0)}" x2="${x(0)}" y1="${y + 5}" y2="${y + 9}"/>` +
+    `<text class="lbl" x="${x(0)}" y="${y + 20}" font-size="9" text-anchor="middle">neutral</text>` +
+    `<line class="bound-line" x1="${x(model.t)}" x2="${x(model.t)}" y1="10" y2="${y + 24}" stroke-width="2"/>` +
+    `<text class="bound" x="${x(model.t)}" y="8" font-size="9.5" text-anchor="middle">dividing line</text>` +
+    `<text class="end" x="${L}" y="80" font-size="10">← BLACK</text>` +
+    `<text class="end" x="${R}" y="80" font-size="10" text-anchor="end">BLUE →</text>`;
   for (const p of ss) {
     const cy = p.label === 'black' ? y - 13 : y + 13;
-    s += `<circle cx="${x(p.yb)}" cy="${cy}" r="5" fill="${p.label === 'black' ? '#111' : '#3d8bff'}" stroke="${p.label === 'black' ? '#aeaeb2' : '#cfe0ff'}" stroke-width="1.2"/>`;
+    s += `<circle cx="${x(p.yb)}" cy="${cy}" r="5" fill="${p.label === 'black' ? '#111' : '#2563eb'}" stroke="${p.label === 'black' ? '#8e8e93' : '#9cc0ff'}" stroke-width="1.2"/>`;
   }
   if (cur != null) {
-    s += `<path d="M${x(cur)} ${y - 1} l-5 -9 h10 z" fill="#fff" stroke="#000" stroke-width=".8"/>`;
+    s += `<path class="now" d="M${x(cur)} ${y - 1} l-5 -9 h10 z" stroke-width="1"/>`;
   }
   svg.innerHTML = s;
 }
@@ -812,7 +871,10 @@ async function onStart() {
   try {
     await startCamera();
     $('start').hidden = true;
-    if (!state.seenHelp) openSheet('helpSheet');
+    if (!state.seenHelp) {
+      state.seenHelp = true;
+      persist();
+    }
   } catch (e) {
     const msg = {
       InsecureContext: 'The camera needs a secure (https://) page. Open this app over HTTPS.',
@@ -823,14 +885,15 @@ async function onStart() {
     showStart(msg);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Start camera';
+    btn.textContent = 'Allow camera & start';
   }
 }
 
 // ---------------------------------------------------------------- events
 
 function setMode(m) {
-  if (!MODES.includes(m) || live.frozen) return;
+  if (!MODES.includes(m)) return;
+  if (live.frozen) resume();
   state.settings.mode = m;
   live.pending = null;
   live.collect = null;
@@ -868,35 +931,26 @@ function bind() {
   });
 
   document.querySelectorAll('.modes button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  ui.modeDesc.addEventListener('click', (e) => { if (e.target.closest('[data-act="white"]')) startWhite(); });
+  ui.hintAction.addEventListener('click', () => hintAction?.run());
 
-  // Swipe left/right on the viewfinder to change mode, like a camera app.
-  let sx = null, sy = 0;
-  app.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.sheet, button, input, select')) return;
-    sx = e.clientX;
-    sy = e.clientY;
-  });
-  app.addEventListener('pointerup', (e) => {
-    if (sx == null) return;
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    sx = null;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) {
-      const i = MODES.indexOf(state.settings.mode) + (dx < 0 ? 1 : -1);
-      if (i >= 0 && i < MODES.length) setMode(MODES[i]);
-    }
-  });
-
-  // Capture sheet
+  // Held answer: feedback
+  $('teachYes').addEventListener('click', teachYes);
   $('teachBlack').addEventListener('click', () => teach('black'));
   $('teachBlue').addEventListener('click', () => teach('blue'));
-  $('capWhite').addEventListener('click', whiteFromSnapshot);
-  $('capDone').addEventListener('click', closeSheets);
+  $('resumeBtn').addEventListener('click', resume);
+  $('whiteGo').addEventListener('click', captureWhite);
 
   // Sheets: close buttons, backdrop, Escape
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheets));
   document.querySelectorAll('.sheet').forEach((s) => s.addEventListener('click', (e) => { if (e.target === s) closeSheets(); }));
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { if (live.pending) cancelPending(); else closeSheets(); }
+    if (e.key === 'Escape') {
+      const open = document.querySelectorAll('.sheet:not([hidden])').length > 0;
+      if (open) closeSheets();
+      else if (live.pending) cancelPending();
+      else if (live.frozen) resume();
+    }
     if ((e.key === ' ' || e.key === 'Enter') && e.target === document.body && document.querySelectorAll('.sheet:not([hidden])').length === 0) {
       e.preventDefault();
       onShutter();
@@ -904,10 +958,7 @@ function bind() {
   });
 
   // Settings
-  $('wrSet').addEventListener('click', () => {
-    if (state.settings.mode !== 'white') setMode('white');
-    beginWhite();
-  });
+  $('wrSet').addEventListener('click', startWhite);
   $('wrClear').addEventListener('click', () => {
     state.whiteRef = null;
     persist();
@@ -921,7 +972,7 @@ function bind() {
   });
   $('samplesClear').addEventListener('click', () => {
     const m = state.settings.mode;
-    if (!confirm(`Delete all ${MODE_NAME[m]} samples?`)) return;
+    if (!confirm(`Remove all your ${MODE_NAME[m]} examples?`)) return;
     state.samples = state.samples.filter((s) => s.mode !== m);
     persist();
     rebuildModel();
@@ -935,7 +986,7 @@ function bind() {
     renderChrome();
     renderSettings();
   });
-  document.querySelectorAll('.seg').forEach((seg) => {
+  document.querySelectorAll('.seg[data-setting]').forEach((seg) => {
     seg.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -982,13 +1033,13 @@ function bind() {
       renderChrome();
       renderSettings();
       const n = state.samples.length;
-      toast(`Imported ${n} sample${n === 1 ? '' : 's'}${state.whiteRef ? ' + white reference' : ''}`);
+      toast(`Imported ${n} example${n === 1 ? '' : 's'}${state.whiteRef ? ' and a calibration' : ''}`);
     } catch (err) {
       toast(`Import failed: ${err.message}`);
     }
   });
   $('resetBtn').addEventListener('click', () => {
-    if (!confirm('Reset white reference, samples and settings?')) return;
+    if (!confirm('Reset calibration, examples and settings?')) return;
     state = Store.reset();
     live.pending = null;
     rebuildModel();
