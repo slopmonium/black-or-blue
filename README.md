@@ -1,8 +1,8 @@
 # Black or Blue?
 
 A phone web app, styled like a camera app, that tells you whether the piece of clothing in the
-middle of the viewfinder is **black** or **blue**, with particular care for the hard case of
-very dark navy under warm indoor lighting.
+middle of the viewfinder is **black** or **blue** (or **neither**, and roughly what colour it is
+instead), with particular care for the hard case of very dark navy under warm indoor lighting.
 
 ![Screens: a close call under warm light in Camera WB mode, the same navy with a white reference, the capture/teach sheet, and the calibration panel](docs/screenshots.jpg)
 
@@ -13,6 +13,8 @@ very dark navy under warm indoor lighting.
 1. Open the page on your phone over **HTTPS** (browsers only allow the camera on secure pages)
    and tap **Start camera**.
 2. Fill the box with plain fabric. The verdict, a black↔blue gauge and a confidence level update live.
+   If it's clearly another colour, it says **NEITHER** and names the colour family
+   (red / burgundy, brown / tan, green, purple / violet, teal…).
 3. If the verdict is a close call or you're under warm bulbs:
    - **Torch ⚡** (top-left, where supported) — the most effective single fix.
    - **White Ref** mode — fill the box with white paper under the same light and tap the shutter.
@@ -73,8 +75,9 @@ The pipeline (`js/analysis.js`) handles each of these:
 | Mixed threads | Compare the darker and brighter halves: much brighter *and* a different tint → "ignoring light threads" | Explains what it did. The comparison cancels the light's own tint, so it works before white balance. |
 | Tint, not brightness | `blueness = ln B − ½(ln R + ln G)` (plus a red↔green axis) | A ratio, so it doesn't care what auto-exposure did. 0 = neutral; positive = bluer than neutral. |
 | Remove the light | Subtract the light's own blueness, by mode (below) | White balance in log space is subtraction. |
+| Black or blue at all? | Distance from the black-or-blue region (neutral, plus hues within 22° of blue on the purple side and 34° on the teal side), in units of how uncertain the light correction is | Lets it say **NEITHER**. The uncertainty is lopsided: a leftover warm cast is likely (under a bulb a black shirt really does look brown to the camera), a red or green one isn't. So in Camera WB mode brown needs to be far from neutral, while red, green and clear purple are called at once. |
 | Decide | Logistic around a boundary, widened by measurement uncertainty | Patterned, shaky or noisy readings report "close call" instead of confidently flipping. |
-| Learn | Your labelled samples move the boundary | The black/navy line is partly a matter of taste and dye. |
+| Learn | Your labelled samples move the boundary, and count as black-or-blue for the NEITHER check | The black/navy line is partly a matter of taste and dye. |
 
 ### White-balance modes
 
@@ -111,6 +114,13 @@ runs the results through the same code the app uses. Findings:
   torch or White Ref.
 - The deliberately **borderline blue-black** lands near the boundary in every mode. That case is
   subjective, and teaching the app your own samples is how you settle it.
+- **NEITHER:** no black or blue fabric (including denim, heathers and a violet-leaning blue)
+  reads as "neither" in any mode, light or white-balance setting. Brown, burgundy, forest green,
+  olive, mustard and red all read as "neither" with a white reference or the torch. In Camera WB
+  under warm light, burgundy and purple can pass as black or blue, because the leftover cast
+  pushes black that way too. A bluish purple whose red only starts at 590 nm looks violet-blue
+  under a warm LED (whose phosphor fades there) even with a white reference. That's genuine
+  metamerism, not something a camera can undo.
 
 ## Calibration (persistent)
 
@@ -158,7 +168,8 @@ Files:
 
 ## Limitations
 
-It's a best guess from a phone camera, not a spectrophotometer. Jeans read reliably only when
+It's a best guess from a phone camera, not a spectrophotometer. **Grey and white** read as a
+neutral "black": auto-exposure hides how light a fabric is, so only its tint is judged. Jeans read reliably only when
 the threads look sharp (hold the phone 10–15 cm away). Fabric that is genuinely half blue and half black
 (e.g. a blue-and-black check) is read from its darker threads. Very dark fabric under dim light
 is noisy, and phone image pipelines differ, so the confidence indicator and your own samples

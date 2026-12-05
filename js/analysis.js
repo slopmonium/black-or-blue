@@ -307,6 +307,153 @@ export function classify(yb, model, se = 0) {
   };
 }
 
+// ------------------------------------------------------------ "neither"
+
+/**
+ * The direction a neutral surface drifts in (rg, yb) when the camera only
+ * partly corrects warm indoor light (and the opposite way for cool light).
+ * Measured from the spectral simulation (test/simulate.mjs): tungsten, warm
+ * LED, fluorescent and neutral LED all fall on this line.
+ */
+export const LIGHT_AXIS = { rg: 0.366, yb: -0.931 };
+
+/**
+ * The black-or-blue region: neutral, plus every hue within these angles of
+ * pure blue. Navy dyes lean a little purple or a little teal. Angles are
+ * measured in *linear-light* opponent space, (R−G, B−(R+G)/2) / (R+G+B),
+ * because log ratios blow up when one channel is near zero (vivid blues have
+ * almost no red) and would make royal blue look "very teal".
+ */
+export const BLUE_HUE = { purple: (22 * Math.PI) / 180, teal: (34 * Math.PI) / 180 };
+
+function linearHue(rg, yb) {
+  const c = fromLogOpponent(rg, yb, 0);
+  const sum = c.r + c.g + c.b;
+  const o1 = (c.r - c.g) / sum;
+  const o2 = (c.b - (c.r + c.g) / 2) / sum;
+  return { o1, o2, angle: Math.atan2(o1, o2) }; // 0 = pure blue, + purple side, − teal side
+}
+
+export function inBlueRegion(rg, yb) {
+  const h = linearHue(rg, yb);
+  return h.o2 > 0 && h.angle <= BLUE_HUE.purple && h.angle >= -BLUE_HUE.teal;
+}
+
+/** How far from neutral (log units) a black fabric's own tint can be. */
+export const BLACK_TINT = 0.12;
+
+// The region's two edges, traced out in (rg, yb), as polylines from neutral.
+const EDGES = [BLUE_HUE.purple, -BLUE_HUE.teal].map((th) => {
+  const pts = [{ rg: 0, yb: 0 }];
+  for (let k = 0.01; k < 0.95; k += 0.01) {
+    const o1 = k * Math.sin(th), o2 = k * Math.cos(th);
+    const S = (1 - o2) / 1.5; // R + G, with R + G + B = 1
+    const R = (S + o1) / 2, G = (S - o1) / 2, B = 1 - S;
+    if (R < 0.002 || G < 0.002 || B < 0.002) break;
+    const o = logOpponent(R, G, B);
+    pts.push({ rg: o.rg, yb: o.yb });
+  }
+  return pts;
+});
+
+/**
+ * How far a corrected tint is from anything black or blue — and so how likely
+ * it is to be some other colour (red, brown, green, purple…).
+ *
+ * Distance is measured in units of how uncertain the light correction is.
+ * That uncertainty is lopsided: along LIGHT_AXIS a leftover warm cast is
+ * likely (a black shirt under a bulb genuinely looks brownish to the camera),
+ * across it much less so. So a brown reading under a bulb in Camera WB mode
+ * isn't enough to say "neither", but a red or green one is.
+ *
+ * opts: { sigAlong, sigAcross, se, samples: [{rg, yb}] }; samples the user
+ * labelled black or blue count as part of the black-or-blue region.
+ */
+export function neither(rg, yb, opts = {}) {
+  const se = opts.se ?? 0;
+  const sa = Math.hypot(opts.sigAlong ?? 0.15, se);
+  const sx = Math.hypot(opts.sigAcross ?? 0.12, se);
+  // Whitened coordinates: (along the light axis / sa, across it / sx).
+  const T = (a, b) => [
+    (a * LIGHT_AXIS.rg + b * LIGHT_AXIS.yb) / sa,
+    (a * -LIGHT_AXIS.yb + b * LIGHT_AXIS.rg) / sx,
+  ];
+  let d = 0;
+  if (!inBlueRegion(rg, yb)) {
+    const v = T(rg, yb);
+    // Black dyes themselves vary a little (brownish, greenish blacks): allow a small disc around neutral.
+    const r = Math.hypot(rg, yb);
+    const k = r > BLACK_TINT ? 1 - BLACK_TINT / r : 0;
+    d = Math.hypot(...T(rg * k, yb * k));
+    for (const edge of EDGES) {
+      let prev = T(edge[0].rg, edge[0].yb);
+      d = Math.min(d, Math.hypot(v[0] - prev[0], v[1] - prev[1]));
+      for (let i = 1; i < edge.length; i++) {
+        const cur = T(edge[i].rg, edge[i].yb);
+        const ex = cur[0] - prev[0], ey = cur[1] - prev[1];
+        const t = Math.min(1, Math.max(0, ((v[0] - prev[0]) * ex + (v[1] - prev[1]) * ey) / (ex * ex + ey * ey)));
+        d = Math.min(d, Math.hypot(v[0] - prev[0] - t * ex, v[1] - prev[1] - t * ey));
+        prev = cur;
+      }
+    }
+  }
+  for (const smp of opts.samples ?? []) {
+    const w = T(rg - smp.rg, yb - smp.yb);
+    d = Math.min(d, Math.hypot(w[0], w[1]));
+  }
+  const d0 = opts.d0 ?? 2;
+  return { d, p: 1 / (1 + Math.exp(-(d - d0) / 0.4)) };
+}
+
+/**
+ * How far off the light correction may be, per white-balance mode, for
+ * neither() (log units, along / across LIGHT_AXIS). Tuned with
+ * test/simulate.mjs: Camera WB under a bulb can leave a black looking brown,
+ * so there only colours well away from that axis (reds, greens, clear
+ * purples) count as "neither".
+ */
+export const NEITHER_SIG = {
+  white: { sigAlong: 0.15, sigAcross: 0.12 },
+  scene: { sigAlong: 0.4, sigAcross: 0.15 },
+  camera: { sigAlong: 0.7, sigAcross: 0.15 },
+  torch: { sigAlong: 0.25, sigAcross: 0.15 }, // Camera WB with the phone's torch on
+};
+
+/**
+ * Name the colour family of a tint that isn't black or blue. Lightness is
+ * unknown (auto-exposure), so pairs like brown/orange or red/pink share a name.
+ * Angle bands come from typical garment colours.
+ */
+export function hueName(rg, yb) {
+  const a = (Math.atan2(yb, rg) * 180) / Math.PI; // 0° = red, 90° = blue, ±180° = green, −90° = yellow
+  if (a >= -35 && a < 0) return 'red / burgundy';
+  if (a >= 0 && a < 25) return 'pink / magenta';
+  if (a >= 25 && a < 60) return 'purple / violet';
+  if (a >= 60 && a < 128) {
+    // Blue in log terms; outside the blue region it leans one way or the other.
+    if (inBlueRegion(rg, yb)) return 'blue';
+    return linearHue(rg, yb).angle > 0 ? 'purple / violet' : 'teal / turquoise';
+  }
+  if (a >= 128 && a < 165) return 'teal / turquoise';
+  if (a >= 165 || a < -112) return 'green';
+  if (a >= -112 && a < -75) return 'yellow / olive / khaki';
+  return 'brown / orange / tan';
+}
+
+/**
+ * Combine the black/blue decision with the "neither" probability. It's a
+ * two-step question: is it black-or-blue at all, and if so, which one.
+ */
+export function verdict(black, pNeither) {
+  const probs = {
+    neither: pNeither,
+    blue: (1 - pNeither) * black.pBlue,
+    black: (1 - pNeither) * (1 - black.pBlue),
+  };
+  const label = pNeither > 0.5 ? 'neither' : black.label;
+  return { label, prob: probs[label], probs };
+}
+
 /** Plain-language description of a corrected tint (used as a subtitle). */
 export function describeTint(rg, yb, t) {
   const chroma = Math.hypot(rg, yb);
@@ -318,9 +465,10 @@ export function describeTint(rg, yb, t) {
     if (over < 0.3) return 'navy / dark blue';
     return 'clearly blue';
   }
-  if (chroma < 0.1) return 'neutral';
-  if (rg > 0.15 && yb < 0) return rg > 0.35 ? 'reddish / brown — not black?' : 'warm black';
-  if (rg < -0.15) return rg < -0.35 ? 'greenish — not black?' : 'cool-green black';
+  // Auto-exposure hides lightness, so grey looks just like black.
+  if (chroma < 0.1) return 'neutral (black or grey)';
+  if (rg > 0.15 && yb < 0) return 'warm black';
+  if (rg < -0.15) return 'greenish black';
   if (yb < -0.15) return 'warm black (yellow light?)';
   if (yb > 0) return 'slightly cool black';
   return 'black';

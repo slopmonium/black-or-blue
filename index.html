@@ -125,7 +125,7 @@
           <button id="teachBlack" class="teach-btn black" type="button"><i></i>It's black</button>
           <button id="teachBlue" class="teach-btn blue" type="button"><i></i>It's blue</button>
         </div>
-        <p class="fine">Saved samples move the black/blue boundary for the <b id="capMode">Camera WB</b> mode.</p>
+        <p class="fine">Saved samples move the black/blue boundary, and widen what counts as black or blue, for the <b id="capMode">Camera WB</b> mode.</p>
         <button id="capWhite" class="secondary" type="button">Use as white reference</button>
         <button id="capDone" class="primary" type="button">Back to camera</button>
       </div>
@@ -247,6 +247,8 @@
           <li><b>Turn on the torch</b> if your phone offers it. Warm indoor bulbs have very little blue in them, so navy loses exactly the light that makes it look blue. The phone's LED puts that blue back.</li>
           <li><b>Set a white reference</b> for the toughest cases: switch to <i>White Ref</i>, fill the box with white printer paper under the same light, and tap the shutter. It's remembered on this device.</li>
           <li><b>Teach it.</b> Tap the shutter on clothes you already know, then tell it “black” or “blue”. The boundary moves to sit between your samples.</li>
+          <li><b>NEITHER</b> means the fabric is clearly some other colour: brown, red, green, purple, teal… and it says which. Under warm bulbs in <i>Camera WB</i> a black shirt genuinely looks brownish to the camera, so there it only says NEITHER for colours well away from that; a white reference or the torch makes it sharper. If it calls something NEITHER that you know is black or blue, teach it.</li>
+          <li><b>Grey and white</b> read as a neutral “black”: auto-exposure hides how light a fabric is, so the app can only judge its tint.</li>
         </ol>
         <h3>The three modes</h3>
         <dl>

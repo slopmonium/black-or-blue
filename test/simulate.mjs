@@ -61,6 +61,15 @@ export const FABRICS = {
   },
   'black denim, grey weft': { kind: 'black', R: () => 0.035, weft: { R: () => 0.25, coverage: 0.3 } },
   'charcoal heather': { kind: 'black', R: () => 0.035, weft: { R: () => 0.6, coverage: 0.25 } },
+  // Neither black nor blue.
+  'brown': { kind: 'other', R: (l) => 0.04 + 0.12 * smooth(l, 550, 650) },
+  'burgundy': { kind: 'other', R: (l) => 0.03 + 0.15 * smooth(l, 600, 680) + 0.015 * gauss(l, 420, 20) },
+  'forest green': { kind: 'other', R: (l) => 0.03 + 0.08 * gauss(l, 530, 35) },
+  'olive': { kind: 'other', R: (l) => 0.03 + 0.08 * smooth(l, 490, 560) },
+  'mustard': { kind: 'other', R: (l) => 0.05 + 0.4 * smooth(l, 500, 560) },
+  'red': { kind: 'other', R: (l) => 0.04 + 0.5 * smooth(l, 580, 630) },
+  'purple': { kind: 'other', R: (l) => 0.03 + 0.12 * gauss(l, 440, 30) + 0.22 * smooth(l, 590, 660) },
+  'violet-blue (borderline)': { kind: 'borderline', R: (l) => 0.04 + 0.12 * gauss(l, 430, 30) + 0.12 * smooth(l, 620, 700) },
 };
 
 const M = [
@@ -158,7 +167,7 @@ export function simulate({ roi, blur = 0.4 } = {}) {
           const s = shoot(light, f, { awb, level, seed: seed++, roi, blur });
           rows.push({
             light: lname, awb, level, fabric: fname, kind: f.kind,
-            camera: s.yb, whiteRef: s.yb - paper.yb, rg: s.rg - paper.rg, se: s.seYb,
+            camera: s.yb, whiteRef: s.yb - paper.yb, rg: s.rg - paper.rg, rgCamera: s.rg, se: s.seYb,
           });
         }
       }
@@ -168,7 +177,7 @@ export function simulate({ roi, blur = 0.4 } = {}) {
 }
 
 function bestThreshold(all, key) {
-  const rows = all.filter((r) => r.kind !== 'borderline');
+  const rows = all.filter((r) => r.kind === 'black' || r.kind === 'blue');
   const cand = rows.map((r) => r[key]).sort((a, b) => a - b);
   let best = { t: 0, err: Infinity };
   for (let i = 0; i < cand.length - 1; i++) {
@@ -204,5 +213,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const warm = rows.filter((r) => /2700|3000/.test(r.light));
   console.log('Warm lights only, camera mode best t:', bestThreshold(warm, 'camera'));
   console.log('Warm lights only, white-ref best t:', bestThreshold(warm, 'whiteRef'));
+  // "Neither" detection: probability per fabric, with a white reference and with camera WB.
+  const { neither, NEITHER_SIG: S } = await import('../js/analysis.js');
+  console.log('\n=== p(neither): white ref [min..max] | camera+torch [min..max] | camera, warm lights [min..max] ===');
+  const rng2 = (v) => `${Math.min(...v).toFixed(2)}..${Math.max(...v).toFixed(2)}`;
+  for (const fname of Object.keys(FABRICS)) {
+    const r = rows.filter((x) => x.fabric === fname && x.awb >= 0.8);
+    const w = r.map((x) => neither(x.rg, x.whiteRef, { ...S.white, se: x.se }).p);
+    const t = r.filter((x) => x.light.startsWith('phone torch')).map((x) => neither(x.rgCamera, x.camera, { ...S.torch, se: x.se }).p);
+    const c = r.filter((x) => /2700|3000|4000/.test(x.light)).map((x) => neither(x.rgCamera, x.camera, { ...S.camera, se: x.se }).p);
+    console.log(`${fname.padEnd(24)} ${FABRICS[fname].kind.padEnd(10)} ${rng2(w).padStart(10)} | ${rng2(t).padStart(10)} | ${rng2(c).padStart(10)}`);
+  }
   console.log('Median per-patch standard error:', rows.map((r) => r.se).sort((a, b) => a - b)[rows.length >> 1].toFixed(4));
 }

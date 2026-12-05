@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LIN, logOpponent, fromLogOpponent, roiStats, sceneIlluminant, learnModel, classify, clampVec, swatch, describeTint,
+  neither, hueName, verdict, NEITHER_SIG,
 } from '../js/analysis.js';
 import { simulate } from './simulate.mjs';
 
@@ -135,16 +136,98 @@ test('helpers', () => {
   assert.match(describeTint(0, 0.9, 0.2), /blue/);
 });
 
+const srgb = (r, g, b) => logOpponent(LIN[r], LIN[g], LIN[b]);
+
+test('neither: blacks and blues stay in, other colours are flagged', () => {
+  const W = NEITHER_SIG.white;
+  const inside = {
+    black: [20, 20, 22], 'warm black': [28, 24, 22], navy: [31, 42, 68], royal: [40, 80, 200], cobalt: [0, 71, 171],
+    denim: [90, 110, 140], 'dark slate blue': [72, 61, 139], indigo: [75, 0, 130], 'steel blue': [70, 130, 180],
+  };
+  for (const [name, c] of Object.entries(inside)) {
+    const o = srgb(...c);
+    assert.ok(neither(o.rg, o.yb, W).p < (name === 'warm black' ? 0.5 : 0.1), `${name} should be black-or-blue, got ${neither(o.rg, o.yb, W).p}`);
+  }
+  const outside = {
+    red: [180, 30, 40], burgundy: [110, 20, 40], brown: [110, 70, 40], khaki: [120, 120, 60], green: [40, 140, 60],
+    teal: [20, 120, 130], purple: [110, 40, 140], plum: [94, 40, 90], pink: [230, 120, 170],
+  };
+  for (const [name, c] of Object.entries(outside)) {
+    const o = srgb(...c);
+    assert.ok(neither(o.rg, o.yb, W).p > 0.5, `${name} should be neither, got ${neither(o.rg, o.yb, W).p}`);
+  }
+});
+
+test('neither: Camera WB allows for a warm cast, samples widen the region', () => {
+  // A black shirt under a 2700 K bulb with partial auto-WB reads about this brown.
+  const warmBlack = { rg: 0.4, yb: -1.0 };
+  assert.ok(neither(warmBlack.rg, warmBlack.yb, NEITHER_SIG.camera).p < 0.5);
+  assert.ok(neither(warmBlack.rg, warmBlack.yb, NEITHER_SIG.white).p > 0.5); // after a white reference it really is brown
+  const red = srgb(180, 30, 40);
+  assert.ok(neither(red.rg, red.yb, NEITHER_SIG.camera).p > 0.9); // red is not a warm cast
+  // Noisy readings are given the benefit of the doubt.
+  const brown = srgb(110, 70, 40);
+  assert.ok(neither(brown.rg, brown.yb, { ...NEITHER_SIG.white, se: 1 }).p < neither(brown.rg, brown.yb, NEITHER_SIG.white).p);
+  // A brown the user taught as "black" no longer counts as neither.
+  const taught = { ...NEITHER_SIG.white, samples: [{ rg: brown.rg + 0.03, yb: brown.yb - 0.02 }] };
+  assert.ok(neither(brown.rg, brown.yb, taught).p < 0.1);
+});
+
+test('hueName and verdict', () => {
+  const name = (c) => hueName(...Object.values(srgb(...c)).slice(0, 2));
+  assert.match(name([180, 30, 40]), /red/);
+  assert.match(name([110, 70, 40]), /brown/);
+  assert.match(name([40, 140, 60]), /green/);
+  assert.match(name([120, 120, 60]), /olive/);
+  assert.match(name([110, 40, 140]), /purple/);
+  assert.match(name([20, 120, 130]), /teal/);
+  assert.match(name([230, 120, 170]), /pink/);
+  assert.equal(name([31, 42, 68]), 'blue');
+
+  const blue = { label: 'blue', pBlue: 0.9 };
+  assert.equal(verdict(blue, 0.1).label, 'blue');
+  near(verdict(blue, 0.1).prob, 0.81, 1e-12);
+  assert.equal(verdict(blue, 0.7).label, 'neither');
+  // Two-step: a split black/blue call doesn't make "neither" win on its own.
+  assert.equal(verdict({ label: 'black', pBlue: 0.5 }, 0.4).label, 'black');
+});
+
+test('spectral simulation: no black or blue fabric reads as "neither"', () => {
+  const rows = simulate().filter((r) => r.kind !== 'other');
+  const p = (rg, yb, sig, se) => neither(rg, yb, { ...sig, se }).p;
+  const bad = [
+    ...rows.filter((r) => p(r.rg, r.whiteRef, NEITHER_SIG.white, r.se) >= 0.5).map((r) => `white ref: ${r.fabric} @ ${r.light} awb=${r.awb}`),
+    ...rows.filter((r) => r.light.startsWith('phone torch') && p(r.rgCamera, r.camera, NEITHER_SIG.torch, r.se) >= 0.5).map((r) => `torch: ${r.fabric} awb=${r.awb}`),
+    // Camera WB under any light, even with the phone's auto-WB only 60 % adapted to a warm bulb.
+    ...rows.filter((r) => p(r.rgCamera, r.camera, NEITHER_SIG.camera, r.se) >= 0.5).map((r) => `camera: ${r.fabric} @ ${r.light} awb=${r.awb}`),
+  ];
+  assert.deepEqual(bad, []);
+});
+
+test('spectral simulation: other colours read as "neither"', () => {
+  const rows = simulate().filter((r) => r.kind === 'other');
+  // With a white reference, under every light. Exception: this purple only reflects red above ~590 nm,
+  // where a warm LED's phosphor is already fading, so under that light it genuinely looks violet-blue.
+  const white = rows.filter((r) => !(r.fabric === 'purple' && r.light.startsWith('warm LED')));
+  const bad = white.filter((r) => neither(r.rg, r.whiteRef, { ...NEITHER_SIG.white, se: r.se }).p <= 0.5)
+    .map((r) => `white ref: ${r.fabric} @ ${r.light} awb=${r.awb}`);
+  // With the torch in Camera WB: everything except the bluish purple.
+  const torch = rows.filter((r) => r.light.startsWith('phone torch') && r.fabric !== 'purple');
+  bad.push(...torch.filter((r) => neither(r.rgCamera, r.camera, { ...NEITHER_SIG.torch, se: r.se }).p <= 0.5)
+    .map((r) => `torch: ${r.fabric} awb=${r.awb}`));
+  assert.deepEqual(bad, []);
+});
+
 test('spectral simulation: white reference separates black from navy (incl. denim & heathers) under every light', () => {
   const rows = simulate();
   const t = 0.2; // DEFAULT_T.white in js/app.js
-  const wrong = rows.filter((r) => r.kind !== 'borderline' && (r.whiteRef >= t) !== (r.kind === 'blue'));
+  const wrong = rows.filter((r) => (r.kind === 'black' || r.kind === 'blue') && (r.whiteRef >= t) !== (r.kind === 'blue'));
   assert.deepEqual(wrong.map((r) => `${r.fabric} @ ${r.light} awb=${r.awb}`), []);
 });
 
 test('spectral simulation: camera WB + torch separates with the default boundary', () => {
   const rows = simulate().filter((r) => r.light.startsWith('phone torch') && r.awb >= 0.8);
   const t = 0.2; // DEFAULT_T.camera
-  const wrong = rows.filter((r) => r.kind !== 'borderline' && (r.camera >= t) !== (r.kind === 'blue'));
+  const wrong = rows.filter((r) => (r.kind === 'black' || r.kind === 'blue') && (r.camera >= t) !== (r.kind === 'blue'));
   assert.deepEqual(wrong.map((r) => `${r.fabric} awb=${r.awb} lvl=${r.level}`), []);
 });

@@ -4,9 +4,10 @@
 //   node test/e2e.mjs [outDir]
 //
 // getUserMedia is replaced by a canvas stream so the test controls exact
-// colours: a wall under a warm residual cast, white paper, black fabric and
-// very dark navy fabric. It then drives the real UI: camera mode, setting a
-// white reference with the shutter, teaching samples, scene mode, reload.
+// colours: a wall under a warm residual cast, white paper, black fabric, very
+// dark navy, jeans, and red and green fabric (which should read NEITHER). It
+// then drives the real UI: camera mode, setting a white reference with the
+// shutter, teaching samples, scene mode, reload.
 
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
@@ -18,7 +19,7 @@ const OUT = process.argv[2] || null;
 const fakeCamera = () => {
   const W = 360, H = 640;
   const warm = [1.0, 0.86, 0.62]; // residual cast left by the phone's AWB under a warm bulb
-  const tints = { black: [1, 1, 1], navy: [0.8, 0.9, 1.6], paper: [1, 1, 1], denim: [0.7, 0.9, 2.0] };
+  const tints = { black: [1, 1, 1], navy: [0.8, 0.9, 1.6], paper: [1, 1, 1], denim: [0.7, 0.9, 2.0], red: [3.2, 0.45, 0.5], green: [0.45, 1.5, 0.6] };
   const enc = (x) => {
     const c = Math.min(1, Math.max(0, x));
     return Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
@@ -119,6 +120,10 @@ await shot('2-camera-black');
 await scene('navy'); await settle();
 expect('camera WB · very dark navy', await read(), /./); // borderline by design without a reference
 await shot('3-camera-navy');
+await scene('red'); await settle();
+const camRed = await read();
+expect('camera WB · red', camRed, /^NEITHER$/);
+results.push(/red/.test(camRed.sub));
 
 // White reference: switch mode → banner → paper → shutter.
 await page.click('.modes [data-mode="white"]');
@@ -143,6 +148,24 @@ await shot('5b-white-denim');
 await scene('black'); await settle();
 expect('white ref · black', await read(), /^BLACK$/);
 await shot('6-white-black');
+for (const [kind, name] of [['red', /red/], ['green', /green/]]) {
+  await scene(kind); await settle();
+  const r = await read();
+  expect(`white ref · ${kind}`, r, /^NEITHER$/);
+  results.push(name.test(r.sub));
+  if (kind === 'green') await shot('6b-white-neither');
+}
+await page.click('#shutter');
+await page.waitForSelector('#captureSheet:not([hidden])');
+const cap = await page.evaluate(() => ({ word: document.getElementById('capWord').textContent, stats: document.getElementById('capStats').textContent }));
+const capOk = cap.word === 'NEITHER' && /teach it/.test(cap.stats);
+results.push(capOk);
+console.log(`${capOk ? 'PASS' : 'FAIL'}  capture sheet · neither              ${cap.word} | ${cap.stats}`);
+await page.waitForTimeout(400);
+await shot('6c-capture-neither');
+await page.click('#capDone');
+await page.waitForSelector('#captureSheet', { state: 'hidden' });
+await scene('black'); await settle();
 await page.click('#torchBtn');
 await page.waitForTimeout(300);
 const mismatch = (await read()).hint;

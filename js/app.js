@@ -314,6 +314,13 @@ function illuminant() {
   return { rg: 0, yb: 0, ok: true };
 }
 
+/** Uncertainty of the light correction for the "neither" check; no correction yet = Camera WB. */
+function neitherSigma(il) {
+  const m = state.settings.mode;
+  if (m !== 'camera' && il.ok) return A.NEITHER_SIG[m];
+  return cam.torch ? A.NEITHER_SIG.torch : A.NEITHER_SIG.camera;
+}
+
 function computeResult() {
   const r = live.raw;
   if (!r) return null;
@@ -322,12 +329,34 @@ function computeResult() {
   const yb = r.yb - il.yb;
   const jitter = Math.sqrt(live.jitterVar);
   const se = Math.hypot(r.seYb, 0.5 * jitter);
+  const cls = A.classify(yb, model, se);
+  // Samples the user labelled black or blue in this mode also count as black-or-blue.
+  const samples = state.samples.filter((s) => s.mode === state.settings.mode);
+  const nb = A.neither(rg, yb, { ...neitherSigma(il), se, samples });
+  const v = A.verdict(cls, nb.p);
   return {
     rg, yb, raw: { rg: r.rg, yb: r.yb }, il, se, jitter, level: r.level, cellSd: r.cellSdYb,
     mixed: r.mixed > 0.5, // lighter threads (denim weft, heather) were set aside
-    ...A.classify(yb, model, se),
+    ...cls,
+    label: v.label, // 'black' | 'blue' | 'neither'
+    pNeither: nb.p, nd: nb.d,
+    sure: v.label === 'neither' ? nb.p : (1 - nb.p) * Math.max(cls.pBlue, 1 - cls.pBlue),
   };
 }
+
+const WORD = { black: 'BLACK', blue: 'BLUE', neither: 'NEITHER' };
+const isSure = (res) => res.sure >= 0.65;
+
+/** Subtitle: what the tint looks like, plus how sure. */
+function describe(res, boundary) {
+  const what = res.label === 'neither'
+    ? `looks ${A.hueName(res.rg, res.yb)}`
+    : `${A.describeTint(res.rg, res.yb, boundary)}${res.mixed ? ' · ignoring light threads' : ''}`;
+  return `${what} · ${confidenceText(res)}`;
+}
+
+/** The colour chip: dark for black/blue (as they are), lighter for other colours so the hue shows. */
+const chip = (res) => A.swatch(res.rg, res.yb, res.label === 'neither' ? 0.12 : 0.05);
 
 // ---------------------------------------------------------------- rendering
 
@@ -336,7 +365,7 @@ function gaugePos(yb) {
 }
 
 function confidenceText(res) {
-  const pct = Math.round(100 * Math.max(res.pBlue, 1 - res.pBlue));
+  const pct = Math.round(100 * res.sure);
   return pct >= 97 ? 'very sure' : pct >= 80 ? `${pct}% sure` : pct >= 65 ? `${pct}% — fairly sure` : 'close call';
 }
 
@@ -349,7 +378,7 @@ function hintFor(res) {
   if (res.level < 0.004) return cam.torchSupported && !cam.torch ? 'Very dark — turn on the torch ⚡' : 'Very dark — add more light';
   if (res.jitter > 0.12) return 'Hold steady…';
   if (res.cellSd > 0.22) return 'Mixed colours in the box — aim at plain fabric';
-  if (res.mixed && res.confidence < 0.5) return 'Lighter threads mixed in — move closer so they look sharp';
+  if (res.mixed && res.label !== 'neither' && res.confidence < 0.5) return 'Lighter threads mixed in — move closer so they look sharp';
   if (m === 'white' && !state.whiteRef) return 'No white reference yet — tap the shutter with white paper in the box';
   if (m === 'white' && cam.torchSupported && state.whiteRef.torch !== cam.torch) {
     return `White ref was taken with the torch ${state.whiteRef.torch ? 'on' : 'off'}`;
@@ -375,13 +404,13 @@ function renderLive(res, now) {
     return;
   }
   app.dataset.state = 'live';
-  const confident = res.confidence >= 0.3;
+  const confident = isSure(res);
   app.dataset.verdict = res.label;
   app.dataset.confident = String(confident);
-  ui.word.textContent = (res.label === 'blue' ? 'BLUE' : 'BLACK') + (confident ? '' : '?');
-  ui.swatch.style.background = rgbCss(A.swatch(res.rg, res.yb));
+  ui.word.textContent = WORD[res.label] + (confident ? '' : '?');
+  ui.swatch.style.background = rgbCss(chip(res));
   ui.marker.style.left = `${(gaugePos(res.yb) * 100).toFixed(1)}%`;
-  ui.sub.textContent = `${A.describeTint(res.rg, res.yb, model.t)}${res.mixed ? ' · ignoring light threads' : ''} · ${confidenceText(res)}`;
+  ui.sub.textContent = describe(res, model.t);
 
   if (state.settings.showNumbers) {
     const r = res;
@@ -389,7 +418,7 @@ function renderLive(res, now) {
     ui.numbers.textContent =
       `blue ${r.yb.toFixed(3)}  raw ${r.raw.yb.toFixed(3)}  light ${r.il.yb.toFixed(3)}\n` +
       `r-g  ${r.rg.toFixed(3)}  raw ${r.raw.rg.toFixed(3)}  light ${r.il.rg.toFixed(3)}\n` +
-      `bound ${model.t.toFixed(3)} (${model.source})  p(blue) ${r.pBlue.toFixed(2)}\n` +
+      `bound ${model.t.toFixed(3)} (${model.source})  p(blue) ${r.pBlue.toFixed(2)}  p(neither) ${r.pNeither.toFixed(2)} d ${r.nd.toFixed(1)}\n` +
       `se ${r.se.toFixed(3)}  jitter ${r.jitter.toFixed(3)}  cells ${r.cellSd.toFixed(3)}  lvl ${r.level.toFixed(4)}\n` +
       `box ${roiCanvas.width}px  light threads ${(() => { const b = live.lastRoi?.bright; return b ? `blue ${(b.yb - r.il.yb).toFixed(3)} ×${b.ratio.toFixed(1)} brighter` : '—'; })()}${r.mixed ? '  (ignored)' : ''}`;
   } else ui.numbers.hidden = true;
@@ -401,7 +430,9 @@ function renderLive(res, now) {
     live.stableSince = now;
   } else if (now - live.stableSince > 1200 && live.spoken !== label) {
     live.spoken = label;
-    ui.srLive.textContent = label === 'unsure' ? 'Not sure yet' : `${label}, ${confidenceText(res)}`;
+    ui.srLive.textContent = label === 'unsure' ? 'Not sure yet'
+      : label === 'neither' ? `Neither black nor blue: looks ${A.hueName(res.rg, res.yb)}, ${confidenceText(res)}`
+        : `${label}, ${confidenceText(res)}`;
   }
 }
 
@@ -518,7 +549,7 @@ function onShutter() {
   snapshot = {
     ...res, mode: state.settings.mode, torch: cam.torch, t: Date.now(),
     boundary: model.t, source: model.source, clipped: roi.clippedFrac ?? 0,
-    swatch: A.swatch(res.rg, res.yb),
+    swatch: chip(res),
   };
   ui.thumbSwatch.style.background = rgbCss(snapshot.swatch);
   openCapture();
@@ -528,12 +559,15 @@ function openCapture() {
   const s = snapshot;
   $('capSwatch').style.background = rgbCss(s.swatch);
   const w = $('capWord');
-  w.textContent = s.label === 'blue' ? 'BLUE' : 'BLACK';
+  w.textContent = WORD[s.label];
   w.className = `cap-word ${s.label}`;
-  $('capSub').textContent = `${A.describeTint(s.rg, s.yb, s.boundary)}${s.mixed ? ' · ignoring light threads' : ''} · ${confidenceText(s)}`;
+  $('capSub').textContent = describe(s, s.boundary);
   const src = { default: 'default', learned: 'learned', 'black-only': 'learned', 'blue-only': 'learned', conflict: 'samples conflict' }[s.source];
   $('capStats').innerHTML =
-    `Blueness <b>${fmt(s.yb)}</b> vs boundary <b>${fmt(s.boundary)}</b> (${src})<br>` +
+    (s.label === 'neither'
+      ? `Colour distance from black/blue <b>${s.nd.toFixed(1)}</b> (above 2 reads as neither)<br>` +
+        'If it really is black or blue, teach it below.<br>'
+      : `Blueness <b>${fmt(s.yb)}</b> vs boundary <b>${fmt(s.boundary)}</b> (${src})<br>`) +
     `${MODE_NAME[s.mode]}${s.torch ? ' · torch on' : ''} · light correction ${fmt(s.il.yb)}`;
   $('capMode').textContent = MODE_NAME[s.mode];
   openSheet('captureSheet');
