@@ -1,20 +1,12 @@
-name: Deploy to GitHub Pages
+name: Build, test and deploy to GitHub Pages
 
+# Every push is type-checked, tested and built; only main is deployed.
 on:
   push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-# One deployment at a time; don't cancel one that's already running.
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -25,33 +17,55 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Type-check
+        run: npm run typecheck
 
       - name: Unit tests and spectral simulation checks
         run: npm test
 
-      - name: Assemble site
-        run: |
-          mkdir -p _site
-          cp -r index.html sw.js manifest.webmanifest css js icons screenshots _site/
-          # Stamp the build so the app shows its version and the offline cache refreshes.
-          build="${GITHUB_SHA::7}"
-          sed -i "s/__BUILD__/${build}/g" _site/sw.js _site/js/version.js
-          grep -q "black-or-blue-${build}" _site/sw.js
-          grep -q "'${build}'" _site/js/version.js
-          find _site -type f | sort
+      - name: Build
+        # The commit id becomes the version shown in the app and part of the
+        # offline cache name, so installed copies pick up the new version.
+        run: BUILD_ID="${GITHUB_SHA::7}" npm run build
 
-      - uses: actions/configure-pages@v5
+      - name: Check the build
+        run: |
+          build="${GITHUB_SHA::7}"
+          test -f dist/index.html && test -f dist/sw.js && test -f dist/manifest.webmanifest
+          fail() { echo "::error::$1"; exit 1; }
+          grep -q "\"${build}-" dist/sw.js || fail "service worker cache id not stamped"
+          grep -q "__PRECACHE__\|__CACHE_ID__" dist/sw.js && fail "placeholders left in sw.js"
+          grep -q "${build}" dist/assets/*.js || fail "version not stamped into the app"
+          # Every URL relative, so the site works under /black-or-blue/.
+          grep -Eq '(src|href)="/' dist/index.html && fail "absolute URL in index.html"
+          find dist -type f | sort
 
       - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
         with:
-          path: _site
+          path: dist
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # One deployment at a time; don't cancel one that's already running.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/configure-pages@v5
+
       - id: deployment
         uses: actions/deploy-pages@v4

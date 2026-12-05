@@ -1,0 +1,24 @@
+/* Screen-size adjustments. Imported last so they win. */
+/* short phones: lift the target so the answer and tip fit above the bar */
+@media (max-height: 760px) {
+  :root { --rc-y: 35%; }
+  .word { font-size: 34px; }
+  .swatch { width: 30px; height: 30px; }
+  .gauge { margin: 10px auto 4px; }
+}
+/* wider than tall (laptops, tablets): the target sits higher so the answer fits under it */
+@media (min-aspect-ratio: 1/1) and (min-height: 561px) {
+  :root { --rc-y: 34%; }
+}
+/* landscape phones: the answer beside the target */
+@media (orientation: landscape) and (max-height: 560px) {
+  :root { --rc-y: 46%; }
+  .reticle { left: 36%; }
+  .readout { left: auto; right: 3vw; top: var(--rc-y); transform: translateY(-50%); width: min(42vw, 360px); }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .modes { padding-bottom: 4px; }
+  .bottombar { padding-bottom: calc(var(--safe-b) + 8px); }
+  .shutter { width: 58px; height: 58px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

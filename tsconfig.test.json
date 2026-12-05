@@ -1,0 +1,10 @@
+{
+  // Unit tests and the simulation. They run in Node, but import app modules
+  // whose types mention the DOM (views' props, MediaDeviceInfo), so both libs.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client"]
+  },
+  "include": ["test/**/*.ts", "src/env.d.ts"]
+}

@@ -1,7 +1,7 @@
 // End-to-end check in headless Chromium with a synthetic camera.
 //
-//   npm start            # in one terminal (serves on :8080)
-//   node test/e2e.mjs [outDir]
+//   npm run build && npm run preview     # in one terminal (serves on :8080)
+//   npm run e2e -- [outDir]              # APP_URL=… to test another server
 //
 // getUserMedia is replaced by a canvas stream so the test controls exact
 // colours: a wall under a warm residual cast, white paper, black fabric, very

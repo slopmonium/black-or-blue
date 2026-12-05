@@ -1,0 +1,10 @@
+{
+  // The app: everything in src/ that runs in the page.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"]
+  },
+  "include": ["src"],
+  "exclude": ["src/sw"]
+}

@@ -1,0 +1,9 @@
+{
+  // The service worker runs in a worker scope: no DOM, WebWorker globals instead.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "WebWorker"],
+    "types": []
+  },
+  "include": ["src/sw"]
+}

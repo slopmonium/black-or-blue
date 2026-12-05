@@ -1,0 +1,40 @@
+/* Theme, resets and shared helpers. */
+:root {
+  --accent: #ffd60a;
+  --blue: #7fb0ff;
+  --blue-btn: #1f56d6;
+  --other: #ffa268;
+  --good: #30d158;
+  --warn: #ffd60a;
+  --ink: #f5f5f7;
+  --ink-2: rgba(235, 235, 245, 0.66);
+  --ink-3: rgba(235, 235, 245, 0.4);
+  --glass: rgba(18, 18, 20, 0.62);
+  --sheet: #1c1c1e;
+  --cell: #2c2c2e;
+  --cell-2: #3a3a3c;
+  --sep: rgba(84, 84, 88, 0.6);
+  --danger: #ff453a;
+  --bar: rgba(0, 0, 0, 0.55);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --reticle: min(30vw, 30vh);
+  --rc-y: 40%;
+  color-scheme: dark;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  color: var(--ink);
+  background: #000;
+  -webkit-tap-highlight-color: transparent;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; overscroll-behavior: none; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: 0.45; cursor: default; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+svg { flex: none; }
+
+.app { position: fixed; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }

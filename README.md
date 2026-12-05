@@ -46,22 +46,24 @@ commit. On iPhone, a home-screen app keeps its own storage separate from Safari.
 
 ### Hosting (GitHub Pages via GitHub Actions)
 
-`.github/workflows/pages.yml` publishes the site on every push to `main`. The workflow:
+`.github/workflows/pages.yml` runs on every push. It:
 
-1. runs `npm test` (unit tests and the spectral-simulation checks);
-2. copies only the site files (`index.html`, `sw.js`, `manifest.webmanifest`, `css/`, `js/`,
-   `icons/`, `screenshots/`) into `_site/`;
-3. stamps the commit id into `js/version.js` and the service worker's cache name, so installed
-   copies pick up the new version and drop the old offline cache;
-4. deploys with `actions/deploy-pages`.
+1. installs with `npm ci`, then runs `npm run typecheck` and `npm test` (unit tests, layering
+   checks and the spectral-simulation checks);
+2. builds with Vite (`npm run build`), stamping the commit id into the app's version and the
+   service worker's cache name, so installed copies pick up the new version and drop the old
+   offline cache;
+3. checks the build: the stamps are present and every URL is relative (the site lives under
+   `/black-or-blue/`);
+4. on `main` only, uploads `dist/` and deploys it with `actions/deploy-pages`.
 
-One-time repository setting: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-The site is then at `https://<owner>.github.io/black-or-blue/`. It can also be started by hand from
-the Actions tab (*Run workflow*).
+Other branches get the same checks without deploying. One-time repository setting:
+**Settings → Pages → Build and deployment → Source: GitHub Actions**. The site is then at
+`https://<owner>.github.io/black-or-blue/`. It can also be started by hand from the Actions tab
+(*Run workflow*).
 
-There is no build step, so any static HTTPS host works too. Locally, `npm start` serves on
-http://localhost:8080. Desktop browsers treat `localhost` as secure. A phone on your LAN needs
-HTTPS, for example through a tunnelling service.
+`dist/` is plain static files, so any HTTPS host works too. Desktop browsers treat `localhost`
+as secure. A phone on your LAN needs HTTPS, for example through a tunnelling service.
 
 ## How it decides, and why
 
@@ -74,7 +76,7 @@ Telling black from navy indoors is hard for three reasons:
 3. **Phones deliberately leave warm light looking warm.** Their auto-white-balance only partly
    neutralises tungsten, so blacks come out brownish and dark navy comes out near-neutral.
 
-The pipeline (`js/analysis.js`) handles each of these:
+The pipeline (`src/analysis/`) handles each of these:
 
 | Step | What | Why |
 |---|---|---|
@@ -156,23 +158,78 @@ On iPhone, use **White paper** correction in good light. Features the browser do
 
 ## Development
 
+Vite and TypeScript (strict). Needs Node 22.
+
 ```
-npm test           # unit tests for the colour pipeline + simulation-based regression checks
+npm install
+npm run dev        # dev server with hot reload on :5173 (no service worker in dev)
+npm run typecheck  # tsc over the app, the service worker, the build config and the tests
+npm test           # Vitest: unit tests, layering checks, simulation-based regression checks
 npm run simulate   # print the spectral simulation tables
-npm start          # serve locally on :8080, then in another terminal:
+npm run build      # production build into dist/ (BUILD_ID=<id> sets the version)
+npm run preview    # serve dist/ on :8080, then in another terminal:
 npm run e2e        # headless Chromium (Playwright) with a synthetic camera drives the real UI
 ```
 
-Files:
+## Architecture
 
-- `index.html`, `css/style.css`: UI
-- `js/app.js`: camera, frame loop, modes, capture/teach flow, calibration UI
-- `js/analysis.js`: pure colour maths (no DOM)
-- `js/storage.js`: persistence, export and import
-- `sw.js`, `manifest.webmanifest`, `icons/`, `screenshots/`: PWA (offline cache, install metadata)
-- `js/version.js`: build id, stamped at deploy
-- `.github/workflows/pages.yml`: test and deploy to GitHub Pages
-- `test/`: unit tests, spectral simulation, end-to-end test
+`src/` is split into layers. Each depends only on the ones above it in this list, and
+`test/architecture.test.ts` fails the build if an import crosses a line it shouldn't.
+
+| Folder | Holds | May import |
+|---|---|---|
+| `analysis/` | Colour maths: linear light, the box's robust tint, the scene's light, the black/blue boundary, the "neither" check, colour names | — |
+| `lib/` | `Store<T>`: a tiny observable value with `select` for watching one slice | — |
+| `core/` | The app's rules, with no browser APIs: turning a measurement into a `Reading`, smoothing, tips, wording, the white-paper checks, what a held answer offers | `analysis` |
+| `state/` | What's saved (`AppState`, its pure update functions, persistence) and what the screen is doing (`Session`: live, held or calibrating) | `analysis`, `core` |
+| `camera/` | The camera: start/stop, torch, colour-balance lock, lenses, the frame loop, reading pixels out of the box | `analysis`, `lib` |
+| `ui/` | DOM views. Each renders props and reports events through callbacks | `analysis`, `core` |
+| `features/` | Use cases: live analysis, calibration, holding and teaching, switching modes, settings, starting the camera, installing | everything above |
+| `app/` | `create-app.ts`, the composition root that creates and connects everything, and `presenters.ts`, which turns state into each view's props | everything |
+| `sw/` | The service worker, built to `/sw.js`. `build/service-worker-plugin.ts` fills in its precache list and cache id | — |
+
+### Single responsibility, by example
+
+- **One job per view.** The old `js/app.js` (1,100 lines) did everything. Now `ReadoutView`
+  only draws the answer, `HintView` only the tip, `TargetView` only the box, and so on. None of
+  them decides anything: they get props and report clicks.
+- **Deciding is separate from showing.** `core/hints.ts` decides which tip applies (glare,
+  too dark, warm light, wrong light for the calibration…), `core/wording.ts` puts a reading into
+  words, and `app/presenters.ts` combines them into props. All three are pure functions tested
+  without a browser (`test/core.test.ts`, `test/presenters.test.ts`).
+- **The camera is just the camera.** `camera/camera.ts` starts streams, toggles the torch and
+  locks white balance. *When* to lock (on calibrating, and 1.5 s after the camera starts so its
+  auto white balance can settle first) and what to say when it fails belong to the
+  `features/calibration.ts` and `features/camera-control.ts` use cases.
+- **State changes are small pure functions.** `state/app-state.ts` has one function per change
+  (`setMode`, `setWhiteRef`, `addSample`, …), and `state/persistence.ts` only saves, loads and
+  checks data. The store only holds the value and tells listeners.
+- **The build owns build-time facts.** The service worker doesn't know its file list.
+  `build/service-worker-plugin.ts` writes it in after bundling, along with a cache id hashed
+  from the output.
+
+### Low coupling, by example
+
+- **Tips name actions; they don't run them.** `hintFor` returns `{ action: { id: 'torch-on' } }`.
+  Only `create-app.ts` maps `'torch-on'` to `cameraControl.setTorch(true)`, so the rules in
+  `core/` never touch the camera or the DOM.
+- **Views don't know who's listening.** `new HintView((id) => runHintAction[id]())`, and
+  `SettingsView` takes a `SettingsHandlers` object. Views import no feature, store or camera
+  code (enforced by the layering test).
+- **Features react to state rather than calling each other.** `Calibration` abandons a capture
+  in progress by watching `session.phase` and `settings.mode`. `ModeSwitcher` and `Hold` don't
+  know it exists. `LiveAnalysis` publishes each box with `onBox`, and the composition root routes
+  that to `calibration.addBox`.
+- **Dependencies are passed in.** Every feature takes a deps object (stores, `Camera`, a
+  `notify` callback), and persistence takes any `KeyValueStorage`. The tests use an in-memory
+  map instead of `localStorage`.
+- **Views render only when their props change.** `bind(stores, props, render)` recomputes a
+  view's props when any store it depends on changes, and calls `render` only if they differ, so
+  views never subscribe to stores themselves.
+
+Other files: `index.html` (markup), `src/styles/` (CSS split by area), `public/` (manifest,
+icons, store screenshots, copied as-is), `test/` (unit tests, spectral simulation, end-to-end
+test).
 
 ## Limitations
 
