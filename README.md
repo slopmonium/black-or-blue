@@ -69,7 +69,8 @@ The pipeline (`js/analysis.js`) handles each of these:
 
 | Step | What | Why |
 |---|---|---|
-| Robust sample | 64×64 crop of the box → linear light → drop clipped pixels and the darkest 10 % / brightest 15 % → average | Glare carries the lamp's colour, not the fabric's; deep folds are noise. Averaging in linear light and *then* taking ratios is far less noisy than per-pixel ratios. |
+| Robust sample | The box at camera resolution (up to 240×240, from a 1080p stream) → linear light → drop clipped pixels → average the **darker half** (5th–50th brightness percentile) | Glare carries the lamp's colour, not the fabric's. Many fabrics mix dyed threads with lighter ones: denim's white weft, heather fibres, lint. In linear light a white thread is ~10× brighter than indigo, so a plain average makes jeans read grey. The dye is in the darker pixels, and threads stay separable only if the box isn't downsampled first. Averaging in linear light and *then* taking ratios is far less noisy than per-pixel ratios. |
+| Mixed threads | Compare the darker and brighter halves: much brighter *and* a different tint → "ignoring light threads" | Explains what it did. The comparison cancels the light's own tint, so it works before white balance. |
 | Tint, not brightness | `blueness = ln B − ½(ln R + ln G)` (plus a red↔green axis) | A ratio, so it doesn't care what auto-exposure did. 0 = neutral; positive = bluer than neutral. |
 | Remove the light | Subtract the light's own blueness, by mode (below) | White balance in log space is subtraction. |
 | Decide | Logistic around a boundary, widened by measurement uncertainty | Patterned, shaky or noisy readings report "close call" instead of confidently flipping. |
@@ -90,13 +91,20 @@ The reference remembers whether the torch was on and warns you if that no longer
 ### Choosing the defaults: spectral simulation
 
 `npm run simulate` renders fabric reflectance spectra (neutral and warm blacks, charcoal, a
-borderline blue-black, very dark navy → royal blue) under tungsten, warm LED, warm fluorescent,
+borderline blue-black, very dark navy → royal blue) and woven/mixed fabrics (dark raw denim and
+mid-wash jeans with an ecru weft, navy heather, and black denim with a grey weft and charcoal
+heather, which must stay black) under tungsten, warm LED, warm fluorescent,
 neutral LED, phone-torch and daylight spectra. It uses CIE colour-matching functions, a camera
 whose auto-WB only partly adapts (60–100 %), flare, texture, noise and 8-bit encoding, and
 runs the results through the same code the app uses. Findings:
 
-- **With a white reference:** every black lands within ±0.05 of 0 and the darkest navy at ≥ +0.45
-  under every light. The default boundary of **+0.20** separates them all.
+- **With a white reference:** every black (including black denim and charcoal heather) lands
+  within ±0.05 of 0, the darkest navy at ≥ +0.45 and dark raw denim at ≥ +0.31 under every light.
+  The default boundary of **+0.20** separates them all.
+- **Denim:** a plain average of the box read dark raw denim at +0.07 to +0.24, so it came out
+  "black" in most conditions. Averaging the darker half fixes that. If the threads are blurred
+  together (camera too far away or out of focus), no averaging can separate them again, so hold
+  the phone close to jeans.
 - **Camera WB + torch:** also clean at +0.20.
 - **Camera WB under warm light:** blacks read as low as −1.0, and very dark navy can read
   negative. This is why the app warns about warm light in Camera WB mode and points you to the
@@ -150,7 +158,9 @@ Files:
 
 ## Limitations
 
-It's a best guess from a phone camera, not a spectrophotometer. Very dark fabric under dim light
+It's a best guess from a phone camera, not a spectrophotometer. Jeans read reliably only when
+the threads look sharp (hold the phone 10–15 cm away). Fabric that is genuinely half blue and half black
+(e.g. a blue-and-black check) is read from its darker threads. Very dark fabric under dim light
 is noisy, and phone image pipelines differ, so the confidence indicator and your own samples
 matter. Optical brighteners in some white paper fluoresce blue under light that contains UV (daylight,
 some fluorescent tubes), which makes the reference slightly bluish. Unbrightened paper or a grey card is best.

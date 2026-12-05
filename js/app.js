@@ -8,7 +8,10 @@ const DEFAULT_T = { camera: 0.2, scene: 0.2, white: 0.2 };
 const MODE_NAME = { camera: 'Camera WB', scene: 'Scene', white: 'White Ref' };
 const MODES = ['camera', 'scene', 'white'];
 const ALPHA = { l: 0.45, m: 0.22, h: 0.1 }; // EMA weight per analysed frame (~15 fps)
-const ROI_PX = 64;
+// The box is analysed at (up to) camera resolution: downsampling first would
+// blend denim's white weft into every pixel before it can be set aside.
+const ROI_MAX = 240;
+const ROI_MIN = 48;
 const SCENE_W = 96;
 const WHITE_FRAMES = 14;
 const FRAME_MS = 62;
@@ -40,7 +43,7 @@ const live = {
   lastTick: 0, lastSettingsDraw: 0, stableLabel: null, stableSince: 0, spoken: null,
 };
 
-const roiCanvas = Object.assign(document.createElement('canvas'), { width: ROI_PX, height: ROI_PX });
+const roiCanvas = Object.assign(document.createElement('canvas'), { width: ROI_MIN, height: ROI_MIN });
 const roiCtx = roiCanvas.getContext('2d', { willReadFrequently: true });
 const sceneCanvas = document.createElement('canvas');
 const sceneCtx = sceneCanvas.getContext('2d', { willReadFrequently: true });
@@ -88,7 +91,7 @@ async function startCamera(deviceId = state.settings.deviceId) {
     throw e;
   }
   stopCamera();
-  const base = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  const base = { width: { ideal: 1920 }, height: { ideal: 1080 } }; // sharper threads in jeans etc.
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -234,8 +237,13 @@ function tick(now) {
 
   const g = geometry();
   if (g.roi.w < 4 || g.roi.h < 4) return;
-  roiCtx.drawImage(video, g.roi.x, g.roi.y, g.roi.w, g.roi.h, 0, 0, ROI_PX, ROI_PX);
-  const roi = A.roiStats(roiCtx.getImageData(0, 0, ROI_PX, ROI_PX).data, ROI_PX, ROI_PX);
+  const side = Math.round(Math.min(ROI_MAX, Math.max(ROI_MIN, Math.min(g.roi.w, g.roi.h))));
+  if (roiCanvas.width !== side) {
+    roiCanvas.width = roiCanvas.height = side;
+    roiCtx.imageSmoothingQuality = 'high';
+  }
+  roiCtx.drawImage(video, g.roi.x, g.roi.y, g.roi.w, g.roi.h, 0, 0, side, side);
+  const roi = A.roiStats(roiCtx.getImageData(0, 0, side, side).data, side, side);
   live.lastRoi = roi;
   const a = ALPHA[state.settings.smoothing];
 
@@ -266,7 +274,7 @@ function tick(now) {
   if (roi.ok) {
     const r = live.raw;
     if (!r) {
-      live.raw = { rg: roi.rg, yb: roi.yb, level: roi.level, seYb: roi.seYb, cellSdYb: roi.cellSdYb };
+      live.raw = { rg: roi.rg, yb: roi.yb, level: roi.level, seYb: roi.seYb, cellSdYb: roi.cellSdYb, mixed: roi.mixed ? 1 : 0 };
       live.jitterVar = 0;
     } else {
       const d = roi.yb - r.yb;
@@ -275,6 +283,7 @@ function tick(now) {
       r.level += a * (roi.level - r.level);
       r.seYb += a * (roi.seYb - r.seYb);
       r.cellSdYb += a * (roi.cellSdYb - r.cellSdYb);
+      r.mixed += a * ((roi.mixed ? 1 : 0) - r.mixed);
       live.jitterVar += a * (d * d - live.jitterVar);
     }
   }
@@ -313,7 +322,11 @@ function computeResult() {
   const yb = r.yb - il.yb;
   const jitter = Math.sqrt(live.jitterVar);
   const se = Math.hypot(r.seYb, 0.5 * jitter);
-  return { rg, yb, raw: { rg: r.rg, yb: r.yb }, il, se, jitter, level: r.level, cellSd: r.cellSdYb, ...A.classify(yb, model, se) };
+  return {
+    rg, yb, raw: { rg: r.rg, yb: r.yb }, il, se, jitter, level: r.level, cellSd: r.cellSdYb,
+    mixed: r.mixed > 0.5, // lighter threads (denim weft, heather) were set aside
+    ...A.classify(yb, model, se),
+  };
 }
 
 // ---------------------------------------------------------------- rendering
@@ -336,6 +349,7 @@ function hintFor(res) {
   if (res.level < 0.004) return cam.torchSupported && !cam.torch ? 'Very dark — turn on the torch ⚡' : 'Very dark — add more light';
   if (res.jitter > 0.12) return 'Hold steady…';
   if (res.cellSd > 0.22) return 'Mixed colours in the box — aim at plain fabric';
+  if (res.mixed && res.confidence < 0.5) return 'Lighter threads mixed in — move closer so they look sharp';
   if (m === 'white' && !state.whiteRef) return 'No white reference yet — tap the shutter with white paper in the box';
   if (m === 'white' && cam.torchSupported && state.whiteRef.torch !== cam.torch) {
     return `White ref was taken with the torch ${state.whiteRef.torch ? 'on' : 'off'}`;
@@ -367,7 +381,7 @@ function renderLive(res, now) {
   ui.word.textContent = (res.label === 'blue' ? 'BLUE' : 'BLACK') + (confident ? '' : '?');
   ui.swatch.style.background = rgbCss(A.swatch(res.rg, res.yb));
   ui.marker.style.left = `${(gaugePos(res.yb) * 100).toFixed(1)}%`;
-  ui.sub.textContent = `${A.describeTint(res.rg, res.yb, model.t)} · ${confidenceText(res)}`;
+  ui.sub.textContent = `${A.describeTint(res.rg, res.yb, model.t)}${res.mixed ? ' · ignoring light threads' : ''} · ${confidenceText(res)}`;
 
   if (state.settings.showNumbers) {
     const r = res;
@@ -376,7 +390,8 @@ function renderLive(res, now) {
       `blue ${r.yb.toFixed(3)}  raw ${r.raw.yb.toFixed(3)}  light ${r.il.yb.toFixed(3)}\n` +
       `r-g  ${r.rg.toFixed(3)}  raw ${r.raw.rg.toFixed(3)}  light ${r.il.rg.toFixed(3)}\n` +
       `bound ${model.t.toFixed(3)} (${model.source})  p(blue) ${r.pBlue.toFixed(2)}\n` +
-      `se ${r.se.toFixed(3)}  jitter ${r.jitter.toFixed(3)}  cells ${r.cellSd.toFixed(3)}  lvl ${r.level.toFixed(4)}`;
+      `se ${r.se.toFixed(3)}  jitter ${r.jitter.toFixed(3)}  cells ${r.cellSd.toFixed(3)}  lvl ${r.level.toFixed(4)}\n` +
+      `box ${roiCanvas.width}px  light threads ${(() => { const b = live.lastRoi?.bright; return b ? `blue ${(b.yb - r.il.yb).toFixed(3)} ×${b.ratio.toFixed(1)} brighter` : '—'; })()}${r.mixed ? '  (ignored)' : ''}`;
   } else ui.numbers.hidden = true;
 
   // Screen readers: announce only once a label has been stable for a moment.
@@ -515,7 +530,7 @@ function openCapture() {
   const w = $('capWord');
   w.textContent = s.label === 'blue' ? 'BLUE' : 'BLACK';
   w.className = `cap-word ${s.label}`;
-  $('capSub').textContent = `${A.describeTint(s.rg, s.yb, s.boundary)} · ${confidenceText(s)}`;
+  $('capSub').textContent = `${A.describeTint(s.rg, s.yb, s.boundary)}${s.mixed ? ' · ignoring light threads' : ''} · ${confidenceText(s)}`;
   const src = { default: 'default', learned: 'learned', 'black-only': 'learned', 'blue-only': 'learned', conflict: 'samples conflict' }[s.source];
   $('capStats').innerHTML =
     `Blueness <b>${fmt(s.yb)}</b> vs boundary <b>${fmt(s.boundary)}</b> (${src})<br>` +

@@ -55,6 +55,22 @@ test('roiStats reports non-uniform targets', () => {
   assert.ok(split.cellSdYb > 0.3);
 });
 
+test('roiStats reads denim from the dyed threads, not the white weft', () => {
+  // Diagonal twill: indigo warp with ~1/3 white weft showing through.
+  const denim = (x, y) => (((x + y) % 6) < 2 ? [205, 200, 190] : [38, 52, 92]);
+  const d = roiStats(patch(96, 96, denim), 96, 96);
+  const indigo = logOpponent(LIN[38], LIN[52], LIN[92]);
+  near(d.yb, indigo.yb, 0.05, 'should match the indigo threads');
+  assert.equal(d.mixed, true);
+  // Same denim under a strong warm cast (no white balance yet) is still recognised.
+  const warm = ([r, g, b]) => [r, Math.round(g * 0.9), Math.round(b * 0.7)];
+  assert.equal(roiStats(patch(96, 96, (x, y) => warm(denim(x, y))), 96, 96).mixed, true);
+  // Plain fabric is not flagged; black denim with a grey weft stays neutral.
+  assert.equal(roiStats(patch(96, 96, () => [38, 52, 92]), 96, 96).mixed, false);
+  const blackDenim = roiStats(patch(96, 96, (x, y) => (((x + y) % 6) < 2 ? [120, 120, 120] : [26, 26, 26])), 96, 96);
+  near(blackDenim.yb, 0, 0.02);
+});
+
 test('roiStats rejects a mostly clipped target', () => {
   const r = roiStats(patch(20, 20, () => [255, 255, 255]), 20, 20);
   assert.equal(r.ok, false);
@@ -119,7 +135,7 @@ test('helpers', () => {
   assert.match(describeTint(0, 0.9, 0.2), /blue/);
 });
 
-test('spectral simulation: white reference separates black from navy under every light', () => {
+test('spectral simulation: white reference separates black from navy (incl. denim & heathers) under every light', () => {
   const rows = simulate();
   const t = 0.2; // DEFAULT_T.white in js/app.js
   const wrong = rows.filter((r) => r.kind !== 'borderline' && (r.whiteRef >= t) !== (r.kind === 'blue'));

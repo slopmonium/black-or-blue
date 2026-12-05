@@ -57,17 +57,29 @@ export function fromLogOpponent(rg, yb, l) {
  *
  * - drops clipped pixels (any channel ≥ clip) — highlights carry the light's
  *   colour, not the fabric's;
- * - drops the darkest and brightest luma percentiles (deep folds, lint, sheen);
- * - averages the rest in *linear* light (ratio of means, not mean of ratios,
+ * - reads the colour from the *darker half* of the pixels (5th–50th luma
+ *   percentile). Many fabrics mix dyed threads with lighter, near-neutral
+ *   ones: denim is indigo warp over an undyed white weft, heathers mix in
+ *   white fibres, and there's lint and sheen. In linear light a white thread
+ *   is ~10× brighter than indigo, so an ordinary average is dominated by the
+ *   white and dark denim reads as grey/black. The dye lives in the darker
+ *   pixels; for a plain fabric the darker half has the same tint anyway;
+ * - averages those in *linear* light (ratio of means, not mean of ratios,
  *   which is far less noisy for dark fabric);
+ * - separately measures the brighter pixels, so callers can tell when lighter
+ *   threads were present (`mixed`);
  * - splits the region into a grid so we can tell a uniform fabric from a
  *   pattern / logo / edge of the garment.
+ *
+ * For the threads to be separable the region must be analysed at (close to)
+ * camera resolution — downsampling first blends threads into every pixel.
  *
  * @param {Uint8ClampedArray} data RGBA pixels
  */
 export function roiStats(data, w, h, opts = {}) {
-  const trimLow = opts.trimLow ?? 0.1;
-  const trimHigh = opts.trimHigh ?? 0.15;
+  const trimLow = opts.trimLow ?? 0.05;
+  const trimHigh = opts.trimHigh ?? 0.5;
+  const brightTop = opts.brightTop ?? 0.85; // upper bound of the "bright threads" sample
   const clip = opts.clip ?? 250;
   const grid = opts.grid ?? 4;
   const n = w * h;
@@ -93,28 +105,36 @@ export function roiStats(data, w, h, opts = {}) {
   }
 
   // Luma cut-offs at the requested percentiles (ties are kept).
-  const loCount = valid * trimLow;
-  const hiCount = valid * (1 - trimHigh);
-  let lo = 0, hi = 255, acc = 0, foundLo = false;
-  for (let y = 0; y < 256; y++) {
-    acc += hist[y];
-    if (!foundLo && acc > loCount) { lo = y; foundLo = true; }
-    if (acc >= hiCount) { hi = y; break; }
-  }
+  const pct = (f) => {
+    const target = valid * f;
+    let acc = 0;
+    for (let y = 0; y < 256; y++) {
+      acc += hist[y];
+      if (acc > target) return y;
+    }
+    return 255;
+  };
+  const lo = pct(trimLow);
+  const hi = Math.max(lo, pct(1 - trimHigh));
+  const top = Math.max(hi, pct(brightTop));
 
   const cells = new Float64Array(grid * grid * 4);
   let sr = 0, sg = 0, sb = 0, kept = 0;
+  let br = 0, bg = 0, bb = 0, nb = 0;
   for (let yy = 0; yy < h; yy++) {
     const cy = ((yy * grid) / h) | 0;
     for (let xx = 0; xx < w; xx++) {
       const i = yy * w + xx;
       const y = luma[i];
-      if (y < lo || y > hi) continue; // also skips clipped (-1)
+      if (y < lo || y > top) continue; // also skips clipped (-1)
       const p = i * 4;
       const r = LIN[data[p]], g = LIN[data[p + 1]], b = LIN[data[p + 2]];
-      sr += r; sg += g; sb += b; kept++;
+      // Uniformity grid uses every usable pixel, so a logo or the garment's
+      // edge still shows up even when it isn't in the darker half.
       const c = (cy * grid + (((xx * grid) / w) | 0)) * 4;
       cells[c] += r; cells[c + 1] += g; cells[c + 2] += b; cells[c + 3]++;
+      if (y > hi) { br += r; bg += g; bb += b; nb++; continue; }
+      sr += r; sg += g; sb += b; kept++;
     }
   }
   if (kept === 0) return { ok: false, reason: 'empty', clippedFrac };
@@ -123,7 +143,7 @@ export function roiStats(data, w, h, opts = {}) {
   const o = logOpponent(r, g, b);
 
   // Spread of tint across grid cells → uniformity + standard error estimate.
-  const perCell = (n * 0.25) / (grid * grid);
+  const perCell = (n * 0.2) / (grid * grid);
   const cy = [], cr = [];
   for (let c = 0; c < grid * grid; c++) {
     const k = cells[c * 4 + 3];
@@ -140,6 +160,18 @@ export function roiStats(data, w, h, opts = {}) {
   const cellSdYb = sd(cy);
   const cellSdRg = sd(cr);
 
+  // Lighter threads: much brighter than the dark half *and* a different tint.
+  // Compared with each other (not with neutral), so the light's own colour
+  // cancels out and this works before white balance is applied.
+  let bright = null;
+  let mixed = false;
+  if (nb > n * 0.05) {
+    const bo = logOpponent(br / nb, bg / nb, bb / nb);
+    const ratio = luminance(br / nb, bg / nb, bb / nb) / Math.max(luminance(r, g, b), EPS);
+    bright = { rg: bo.rg, yb: bo.yb, ratio };
+    mixed = ratio > 1.8 && Math.hypot(o.rg - bo.rg, o.yb - bo.yb) > 0.1;
+  }
+
   return {
     ok: true,
     r, g, b,
@@ -152,6 +184,8 @@ export function roiStats(data, w, h, opts = {}) {
     // Standard error of the mean tint (cells are roughly independent).
     seYb: cy.length > 1 ? cellSdYb / Math.sqrt(cy.length) : 0.1,
     nCells: cy.length,
+    bright,
+    mixed,
   };
 }
 

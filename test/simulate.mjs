@@ -45,6 +45,22 @@ export const FABRICS = {
   'dark navy': { kind: 'blue', R: (l) => 0.028 + 0.035 * gauss(l, 460, 35) },
   'navy': { kind: 'blue', R: (l) => 0.03 + 0.07 * gauss(l, 465, 38) },
   'royal blue': { kind: 'blue', R: (l) => 0.04 + 0.3 * gauss(l, 470, 40) },
+  // Woven / mixed-fibre fabrics: dyed threads with lighter threads showing through.
+  // Denim is indigo warp + undyed (slightly ecru) weft in a twill.
+  'dark raw denim': {
+    kind: 'blue', R: (l) => 0.035 + 0.08 * gauss(l, 460, 40),
+    weft: { R: (l) => 0.5 + 0.08 * smooth(l, 420, 560), coverage: 0.3 },
+  },
+  'mid-wash jeans': {
+    kind: 'blue', R: (l) => 0.07 + 0.18 * gauss(l, 465, 45),
+    weft: { R: (l) => 0.55 + 0.08 * smooth(l, 420, 560), coverage: 0.35 },
+  },
+  'navy heather': {
+    kind: 'blue', R: (l) => 0.03 + 0.07 * gauss(l, 465, 38),
+    weft: { R: () => 0.65, coverage: 0.2 },
+  },
+  'black denim, grey weft': { kind: 'black', R: () => 0.035, weft: { R: () => 0.25, coverage: 0.3 } },
+  'charcoal heather': { kind: 'black', R: () => 0.035, weft: { R: () => 0.6, coverage: 0.25 } },
 };
 
 const M = [
@@ -85,42 +101,61 @@ const enc = (x) => {
 };
 
 /**
- * Photograph a reflectance under a light and return roiStats of a 64×64 patch.
+ * Photograph a fabric under a light and return roiStats of a 64×64 patch.
+ *  fabric: a reflectance function, or { R, weft: { R, coverage } } for a weave
  *  awb:   0..1 how fully the camera neutralises the light (1 = perfectly)
  *  level: auto-exposure target luminance for the patch (linear)
  *  flare: veiling glare as a fraction of the white level
+ *  blur:  0..1 optical / demosaic mixing of neighbouring threads
+ *  roi:   options passed to roiStats (to compare estimators)
  */
-export function shoot(light, refl, { awb = 0.75, level = 0.04, flare = 0.003, seed = 1, texture = 0.25, noise = 0.06 } = {}) {
+export function shoot(light, fabric, { awb = 0.75, level = 0.04, flare = 0.003, seed = 1, texture = 0.25, noise = 0.06, blur = 0.4, pitch = 5, roi } = {}) {
+  const f = typeof fabric === 'function' ? { R: fabric } : fabric;
   const W = render(light, () => 1);
   const gains = W.map((w) => (W[1] / w) ** awb);
-  const raw = render(light, refl).map((v, i) => v * gains[i]);
+  const warp = render(light, f.R).map((v, i) => v * gains[i]);
+  const weft = f.weft ? render(light, f.weft.R).map((v, i) => v * gains[i]) : warp;
+  const cov = f.weft ? f.weft.coverage : 0;
   const white = W.map((w, i) => w * gains[i]);
-  const Y = 0.2126 * raw[0] + 0.7152 * raw[1] + 0.0722 * raw[2];
-  const k = level / Y;
+  const avg = warp.map((v, i) => v * (1 - cov) + weft[i] * cov);
+  const k = level / (0.2126 * avg[0] + 0.7152 * avg[1] + 0.0722 * avg[2]); // auto-exposure
   const rand = rng(seed);
   const N = 64;
-  const data = new Uint8ClampedArray(N * N * 4);
-  for (let i = 0; i < N * N; i++) {
+  // Linear image: twill = diagonal stripes of weft between the warp.
+  const lin = new Float64Array(N * N * 3);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const isWeft = cov > 0 && (((x + 2 * y) % pitch) + pitch) % pitch < pitch * cov;
+    const base = isWeft ? weft : warp;
     const tex = Math.exp(texture * normal(rand));
+    for (let c = 0; c < 3; c++) lin[(y * N + x) * 3 + c] = base[c] * k * tex;
+  }
+  const data = new Uint8ClampedArray(N * N * 4);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x;
     for (let c = 0; c < 3; c++) {
-      const v = raw[c] * k * tex + white[c] * k * flare;
+      let nb = 0, n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = Math.min(N - 1, Math.max(0, x + dx)), yy = Math.min(N - 1, Math.max(0, y + dy));
+        nb += lin[(yy * N + xx) * 3 + c]; n++;
+      }
+      const v = (1 - blur) * lin[i * 3 + c] + blur * (nb / n) + white[c] * k * flare;
       data[i * 4 + c] = enc(v + (noise * v + 0.0008) * normal(rand));
     }
     data[i * 4 + 3] = 255;
   }
-  return roiStats(data, N, N);
+  return roiStats(data, N, N, roi);
 }
 
-export function simulate() {
+export function simulate({ roi, blur = 0.4 } = {}) {
   const rows = [];
   let seed = 1;
   for (const [lname, light] of Object.entries(LIGHTS)) {
     for (const awb of [0.6, 0.8, 1.0]) {
       // White paper, exposed brightly but unclipped, same camera WB.
-      const paper = shoot(light, () => 0.85, { awb, level: 0.45, seed: seed++ });
+      const paper = shoot(light, () => 0.85, { awb, level: 0.45, seed: seed++, roi });
       for (const [fname, f] of Object.entries(FABRICS)) {
         for (const level of [0.012, 0.06]) {
-          const s = shoot(light, f.R, { awb, level, seed: seed++ });
+          const s = shoot(light, f, { awb, level, seed: seed++, roi, blur });
           rows.push({
             light: lname, awb, level, fabric: fname, kind: f.kind,
             camera: s.yb, whiteRef: s.yb - paper.yb, rg: s.rg - paper.rg, se: s.seYb,

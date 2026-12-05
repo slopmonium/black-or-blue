@@ -18,7 +18,7 @@ const OUT = process.argv[2] || null;
 const fakeCamera = () => {
   const W = 360, H = 640;
   const warm = [1.0, 0.86, 0.62]; // residual cast left by the phone's AWB under a warm bulb
-  const tints = { black: [1, 1, 1], navy: [0.8, 0.9, 1.6], paper: [1, 1, 1] };
+  const tints = { black: [1, 1, 1], navy: [0.8, 0.9, 1.6], paper: [1, 1, 1], denim: [0.7, 0.9, 2.0] };
   const enc = (x) => {
     const c = Math.min(1, Math.max(0, x));
     return Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055));
@@ -31,19 +31,32 @@ const fakeCamera = () => {
     const key = kind + variant;
     if (cache[key]) return cache[key];
     const img = new ImageData(W, H);
+    const lins = new Array(W * H);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const inG = x >= 50 && x < 310 && y >= 130 && y < 470;
       const shade = 0.75 + 0.25 * Math.sin(x / 40) * Math.cos(y / 55); // soft folds / falloff
       let lin;
       if (!inG) lin = warm.map((w) => 0.42 * w * (0.92 + 0.08 * (y / H)));
       else if (kind === 'paper') lin = warm.map((w) => 0.55 * w * (0.97 + 0.03 * gauss()));
+      else if (kind === 'denim' && ((x + y) % 6) < 2) lin = warm.map((w, c) => 0.5 * w * [1, 0.97, 0.9][c] * Math.exp(0.15 * gauss())); // cream weft
       else {
         const tex = Math.exp(0.22 * gauss()) * shade;
         lin = warm.map((w, c) => 0.05 * w * tints[kind][c] * tex);
       }
       const i = (y * W + x) * 4;
-      for (let c = 0; c < 3; c++) img.data[i + c] = enc(lin[c] * (1 + 0.04 * gauss()));
-      img.data[i + 3] = 255;
+      lins[i / 4] = lin;
+    }
+    // Light optical blur (lens + demosaicing): mix each pixel with its neighbours, in linear light.
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const out = [0, 0, 0];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const n = lins[Math.min(H - 1, Math.max(0, y + dy)) * W + Math.min(W - 1, Math.max(0, x + dx))];
+        const wgt = dx === 0 && dy === 0 ? 0.6 : 0.05;
+        for (let c = 0; c < 3; c++) out[c] += wgt * n[c];
+      }
+      for (let c = 0; c < 3; c++) img.data[i * 4 + c] = enc(out[c] * (1 + 0.04 * gauss()));
+      img.data[i * 4 + 3] = 255;
     }
     return (cache[key] = img);
   }
@@ -122,6 +135,11 @@ console.log(`${locked ? 'PASS' : 'FAIL'}  white balance lock requested`);
 await scene('navy'); await settle();
 expect('white ref · very dark navy', await read(), /^BLUE$/);
 await shot('5-white-navy');
+await scene('denim'); await settle();
+const jeans = await read();
+expect('white ref · jeans (white weft)', jeans, /^BLUE$/);
+results.push(/ignoring light threads/.test(jeans.sub));
+await shot('5b-white-denim');
 await scene('black'); await settle();
 expect('white ref · black', await read(), /^BLACK$/);
 await shot('6-white-black');
