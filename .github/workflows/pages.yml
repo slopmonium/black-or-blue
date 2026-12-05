@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-      # Publish this branch too, until it has been merged into main.
-      - claude/clever-dirac-2x6pzs
   workflow_dispatch:
 
 permissions:

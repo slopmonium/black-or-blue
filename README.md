@@ -37,8 +37,7 @@ commit. On iPhone, a home-screen app keeps its own storage separate from Safari.
 
 ### Hosting (GitHub Pages via GitHub Actions)
 
-`.github/workflows/pages.yml` publishes the site on every push to `main`. Until this branch
-has been merged, it also publishes from this branch. The workflow:
+`.github/workflows/pages.yml` publishes the site on every push to `main`. The workflow:
 
 1. runs `npm test` (unit tests and the spectral-simulation checks);
 2. copies only the site files (`index.html`, `sw.js`, `manifest.webmanifest`, `css/`, `js/`,
