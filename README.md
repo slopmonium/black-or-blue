@@ -1,0 +1,132 @@
+# Black or Blue?
+
+A phone web app, styled like a camera app, that tells you whether the piece of clothing in the
+middle of the viewfinder is **black** or **blue**, with particular care for the hard case of
+very dark navy under warm indoor lighting.
+
+![Screens: a close call under warm light in Camera WB mode, the same navy with a white reference, the capture/teach sheet, and the calibration panel](docs/screenshots.jpg)
+
+*(Screenshots use a synthetic camera feed from the end-to-end test.)*
+
+## Using it
+
+1. Open the page on your phone over **HTTPS** (browsers only allow the camera on secure pages)
+   and tap **Start camera**.
+2. Fill the box with plain fabric. The verdict, a black↔blue gauge and a confidence level update live.
+3. If the verdict is a close call or you're under warm bulbs:
+   - **Torch ⚡** (top-left, where supported) — the most effective single fix.
+   - **White Ref** mode — fill the box with white paper under the same light and tap the shutter.
+4. **Teach it:** tap the shutter on clothes you already know, then choose *It's black* / *It's blue*.
+
+Swipe left/right on the viewfinder (or tap the labels) to switch between the three
+white-balance modes. The sliders button (bottom-left) opens **Calibrate**.
+
+### Hosting
+
+There is no build step: it's static files with relative paths, so any static HTTPS host works.
+
+- **GitHub Pages:** in the repo's *Settings → Pages*, deploy from the branch and folder `/ (root)`.
+  The app is then at `https://<owner>.github.io/black-or-blue/`.
+- **Local:** `npm start` serves on http://localhost:8080. Desktop browsers count `localhost` as secure.
+  A phone on your LAN needs HTTPS, for example through a tunnelling service.
+
+It's an installable PWA ("Add to Home Screen") and works offline after the first visit.
+
+## How it decides, and why
+
+Telling black from navy indoors is hard for three reasons:
+
+1. **Auto-exposure** brightens a black shirt toward mid-grey, so brightness tells you almost nothing.
+2. **Warm bulbs have little blue.** A 2700 K lamp emits about 6× less power at 450 nm than at
+   650 nm. Navy is "blue" only because it reflects a bit more short-wavelength light, so under
+   warm light it gets very little of the light that would show its colour.
+3. **Phones deliberately leave warm light looking warm.** Their auto-white-balance only partly
+   neutralises tungsten, so blacks come out brownish and dark navy comes out near-neutral.
+
+The pipeline (`js/analysis.js`) handles each of these:
+
+| Step | What | Why |
+|---|---|---|
+| Robust sample | 64×64 crop of the box → linear light → drop clipped pixels and the darkest 10 % / brightest 15 % → average | Glare carries the lamp's colour, not the fabric's; deep folds are noise. Averaging in linear light and *then* taking ratios is far less noisy than per-pixel ratios. |
+| Tint, not brightness | `blueness = ln B − ½(ln R + ln G)` (plus a red↔green axis) | A ratio, so it doesn't care what auto-exposure did. 0 = neutral; positive = bluer than neutral. |
+| Remove the light | Subtract the light's own blueness, by mode (below) | White balance in log space is subtraction. |
+| Decide | Logistic around a boundary, widened by measurement uncertainty | Patterned, shaky or noisy readings report "close call" instead of confidently flipping. |
+| Learn | Your labelled samples move the boundary | The black/navy line is partly a matter of taste and dye. |
+
+### White-balance modes
+
+| Mode | Light estimate | Good for |
+|---|---|---|
+| **Camera WB** | None beyond the phone's own | Daylight, or with the torch on |
+| **Scene** | "Shades of Grey" (p = 6) over everything *around* the box, ignoring clipped, dark and strongly coloured pixels; applied at 70 % strength | When walls, sheets or paper are visible around the garment |
+| **White Ref** | A white/grey paper reading you capture, stored on the device | Anything, especially warm or mixed lighting. Most reliable. |
+
+When you set a white reference on a browser that supports it (Chrome on Android), the app also
+**locks the camera's white balance**, so the phone can't re-tint between the paper and the garment.
+The reference remembers whether the torch was on and warns you if that no longer matches.
+
+### Choosing the defaults: spectral simulation
+
+`npm run simulate` renders fabric reflectance spectra (neutral and warm blacks, charcoal, a
+borderline blue-black, very dark navy → royal blue) under tungsten, warm LED, warm fluorescent,
+neutral LED, phone-torch and daylight spectra. It uses CIE colour-matching functions, a camera
+whose auto-WB only partly adapts (60–100 %), flare, texture, noise and 8-bit encoding, and
+runs the results through the same code the app uses. Findings:
+
+- **With a white reference:** every black lands within ±0.05 of 0 and the darkest navy at ≥ +0.45
+  under every light. The default boundary of **+0.20** separates them all.
+- **Camera WB + torch:** also clean at +0.20.
+- **Camera WB under warm light:** blacks read as low as −1.0, and very dark navy can read
+  negative. This is why the app warns about warm light in Camera WB mode and points you to the
+  torch or White Ref.
+- The deliberately **borderline blue-black** lands near the boundary in every mode. That case is
+  subjective, and teaching the app your own samples is how you settle it.
+
+## Calibration (persistent)
+
+Everything lives in `localStorage` on the device. In the **Calibrate** panel you can:
+
+- **White reference:** set it from the camera, see when it was taken and what tint the light had, or clear it.
+- **Samples:** shown on a black↔blue strip together with the boundary and a live marker. Each
+  white-balance mode has its own samples, because each mode's numbers differ. With both classes,
+  the boundary sits where each class is equally many of its own standard deviations away. With
+  only blacks it sits just above them, and with only blues just below them. Delete outliers individually.
+- **Lean:** a manual nudge toward "more black" or "more blue" on top of everything else.
+- **Target size, smoothing, Scene strength, show numbers** (a live debug readout).
+- **Torch, white-balance lock, lens choice** (shown only when the browser supports them).
+- **Export / Import** calibration as JSON, e.g. to move it to another phone. **Reset all.**
+
+## Browser support
+
+| | Camera | Torch | WB lock |
+|---|---|---|---|
+| Chrome / Edge / Samsung Internet on Android | ✓ | ✓ (most phones) | ✓ (most phones) |
+| Safari on iOS / iPadOS | ✓ | varies by version | ✗ |
+| Desktop browsers | ✓ (webcam) | ✗ | varies |
+
+On iPhone, use **White Ref** mode in good light. Features the browser doesn't support are simply hidden.
+
+## Development
+
+```
+npm test           # unit tests for the colour pipeline + simulation-based regression checks
+npm run simulate   # print the spectral simulation tables
+npm start          # serve locally on :8080, then in another terminal:
+npm run e2e        # headless Chromium (Playwright) with a synthetic camera drives the real UI
+```
+
+Files:
+
+- `index.html`, `css/style.css`: UI
+- `js/app.js`: camera, frame loop, modes, capture/teach flow, calibration UI
+- `js/analysis.js`: pure colour maths (no DOM)
+- `js/storage.js`: persistence, export and import
+- `sw.js`, `manifest.webmanifest`: PWA
+- `test/`: unit tests, spectral simulation, end-to-end test
+
+## Limitations
+
+It's a best guess from a phone camera, not a spectrophotometer. Very dark fabric under dim light
+is noisy, and phone image pipelines differ, so the confidence indicator and your own samples
+matter. Optical brighteners in some white paper fluoresce blue under light that contains UV (daylight,
+some fluorescent tubes), which makes the reference slightly bluish. Unbrightened paper or a grey card is best.

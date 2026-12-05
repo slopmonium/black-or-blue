@@ -1,0 +1,134 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  LIN, logOpponent, fromLogOpponent, roiStats, sceneIlluminant, learnModel, classify, clampVec, swatch, describeTint,
+} from '../js/analysis.js';
+import { simulate } from './simulate.mjs';
+
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b}±${tol}, got ${a}`);
+
+function patch(w, h, fn) {
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const [r, g, b] = fn(x, y);
+    const i = (y * w + x) * 4;
+    d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
+  }
+  return d;
+}
+
+test('sRGB linearisation endpoints', () => {
+  assert.equal(LIN[0], 0);
+  near(LIN[255], 1, 1e-6);
+  near(LIN[128], 0.2158605, 1e-5);
+});
+
+test('log-opponent round trip', () => {
+  const o = logOpponent(0.02, 0.03, 0.08);
+  const c = fromLogOpponent(o.rg, o.yb, o.l);
+  near(c.r, 0.02, 1e-9); near(c.g, 0.03, 1e-9); near(c.b, 0.08, 1e-9);
+  const n = logOpponent(0.1, 0.1, 0.1);
+  near(n.rg, 0, 1e-12); near(n.yb, 0, 1e-12);
+});
+
+test('tint is independent of exposure', () => {
+  // Same navy-ish fabric at two exposures (linear scale ×4).
+  const dark = roiStats(patch(32, 32, () => [30, 38, 70]), 32, 32);
+  const lin = (v) => Math.round(255 * (1.055 * Math.pow(Math.min(1, LIN[v] * 4), 1 / 2.4) - 0.055));
+  const bright = roiStats(patch(32, 32, () => [lin(30), lin(38), lin(70)]), 32, 32);
+  near(dark.yb, bright.yb, 0.03);
+  assert.ok(dark.yb > 0.6);
+});
+
+test('roiStats ignores specular highlights and clipped pixels', () => {
+  const base = roiStats(patch(40, 40, () => [24, 24, 26]), 40, 40);
+  // 8% of pixels are warm glare, some clipped.
+  const glare = roiStats(patch(40, 40, (x, y) => ((x * 7 + y * 13) % 25 < 2 ? [255, 240, 200] : [24, 24, 26])), 40, 40);
+  near(glare.yb, base.yb, 0.01, 'glare should be trimmed');
+  assert.ok(glare.clippedFrac > 0.05);
+});
+
+test('roiStats reports non-uniform targets', () => {
+  const plain = roiStats(patch(64, 64, () => [25, 25, 25]), 64, 64);
+  const split = roiStats(patch(64, 64, (x) => (x < 32 ? [25, 25, 25] : [20, 30, 90])), 64, 64);
+  assert.ok(plain.cellSdYb < 0.01);
+  assert.ok(split.cellSdYb > 0.3);
+});
+
+test('roiStats rejects a mostly clipped target', () => {
+  const r = roiStats(patch(20, 20, () => [255, 255, 255]), 20, 20);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'clipped');
+});
+
+test('sceneIlluminant finds a warm cast from the surroundings, not the centre', () => {
+  const W = 60, H = 80;
+  // Warm-cast wall around a strongly blue centre.
+  const ex = { x0: 15, y0: 25, x1: 45, y1: 55 };
+  const d = patch(W, H, (x, y) => (x >= ex.x0 && x < ex.x1 && y >= ex.y0 && y < ex.y1 ? [20, 30, 120] : [200, 180, 150]));
+  const s = sceneIlluminant(d, W, H, ex);
+  assert.ok(s.ok);
+  const wall = logOpponent(LIN[200], LIN[180], LIN[150]);
+  near(s.yb, wall.yb, 0.01);
+  near(s.rg, wall.rg, 0.01);
+  // Even without excluding the centre, the saturated blue is ignored.
+  const s2 = sceneIlluminant(d, W, H, null);
+  near(s2.yb, wall.yb, 0.01);
+});
+
+test('sceneIlluminant gives up when nothing usable surrounds the target', () => {
+  const d = patch(40, 40, () => [10, 12, 60]);
+  assert.equal(sceneIlluminant(d, 40, 40, null).ok, false);
+});
+
+test('learnModel: defaults, one class, both classes, conflict, bias', () => {
+  assert.equal(learnModel([], { t0: 0.2 }).t, 0.2);
+  assert.equal(learnModel([], { t0: 0.2 }).source, 'default');
+
+  const blackOnly = learnModel([{ label: 'black', yb: -0.2 }], { t0: 0.2, margin: 0.08 });
+  near(blackOnly.t, -0.12, 1e-9);
+  assert.equal(blackOnly.source, 'black-only');
+
+  const both = learnModel(
+    [{ label: 'black', yb: 0.0 }, { label: 'black', yb: 0.02 }, { label: 'blue', yb: 0.5 }, { label: 'blue', yb: 0.7 }],
+    { t0: 0.2 },
+  );
+  assert.equal(both.source, 'learned');
+  assert.ok(both.t > 0.02 && both.t < 0.5);
+  // The tighter black cluster pulls the boundary towards itself less than the looser blue one.
+  assert.ok(both.t < (0.01 + 0.6) / 2);
+
+  assert.equal(learnModel([{ label: 'black', yb: 0.5 }, { label: 'blue', yb: 0.1 }], {}).source, 'conflict');
+  near(learnModel([], { t0: 0.2, bias: -0.05 }).t, 0.15, 1e-12);
+});
+
+test('classify is monotonic and widens with uncertainty', () => {
+  const m = { t: 0.2, s: 0.05 };
+  assert.equal(classify(0.5, m).label, 'blue');
+  assert.equal(classify(-0.1, m).label, 'black');
+  near(classify(0.2, m).pBlue, 0.5, 1e-12);
+  assert.ok(classify(0.3, m, 0.2).confidence < classify(0.3, m, 0).confidence);
+});
+
+test('helpers', () => {
+  const c = clampVec({ rg: 3, yb: 4 }, 1);
+  near(Math.hypot(c.rg, c.yb), 1, 1e-12);
+  const [r, g, b] = swatch(0, 0.8);
+  assert.ok(b > r && b > g);
+  assert.match(describeTint(0, -0.02, 0.2), /neutral/);
+  assert.match(describeTint(0, 0.9, 0.2), /blue/);
+});
+
+test('spectral simulation: white reference separates black from navy under every light', () => {
+  const rows = simulate();
+  const t = 0.2; // DEFAULT_T.white in js/app.js
+  const wrong = rows.filter((r) => r.kind !== 'borderline' && (r.whiteRef >= t) !== (r.kind === 'blue'));
+  assert.deepEqual(wrong.map((r) => `${r.fabric} @ ${r.light} awb=${r.awb}`), []);
+});
+
+test('spectral simulation: camera WB + torch separates with the default boundary', () => {
+  const rows = simulate().filter((r) => r.light.startsWith('phone torch') && r.awb >= 0.8);
+  const t = 0.2; // DEFAULT_T.camera
+  const wrong = rows.filter((r) => r.kind !== 'borderline' && (r.camera >= t) !== (r.kind === 'blue'));
+  assert.deepEqual(wrong.map((r) => `${r.fabric} awb=${r.awb} lvl=${r.level}`), []);
+});
